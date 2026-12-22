@@ -112,6 +112,10 @@ const ico = (n, cls = 'size-5') => `<svg class="${cls} shrink-0" fill="none" vie
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const vn = (map, k) => (L[map] && L[map][k]) || k || '';
+// Câu chữ do cơ sở dữ liệu trả về còn chứa mã tiếng Anh (trạng thái, lý do, mức rủi ro, vai trò…): đổi sang nhãn tiếng Việt khi hiển thị
+const VI_MAP = { ...L.disp, ...L.result, 'Empty parcel': 'Kiện rỗng', 'Quantity mismatch': 'Sai số lượng', ...L.handover, ...L.role, ...L.status, ...L.reason, ...L.risk };
+const VI_RE = new RegExp('\\b(' + Object.keys(VI_MAP).sort((a, b) => b.length - a.length).join('|') + ')\\b', 'g');
+const viTxt = s => String(s ?? '').replace(VI_RE, m => VI_MAP[m]);
 const fmt = ts => ts ? new Intl.DateTimeFormat('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(ts)) : '—';
 const fmtD = d => { if (!d) return '—'; const [y, m, dd] = String(d).slice(0, 10).split('-'); return `${dd}/${m}/${y}`; };
 const todayVN = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' }).format(new Date());
@@ -252,7 +256,7 @@ function renderLogin(msg) {
     <div class="hidden lg:flex flex-col justify-between bg-slate-950 text-white p-12 relative overflow-hidden">
       <div class="absolute -right-24 -top-24 size-96 rounded-full bg-blue-700/30 blur-3xl"></div>
       <div class="flex items-center gap-3 relative"><div class="size-10 rounded-xl bg-blue-600 grid place-items-center font-bold text-lg">↺</div>
-        <div><div class="font-semibold">RMA System</div><div class="text-xs text-slate-400">Cancel & Return Management</div></div></div>
+        <div><div class="font-semibold">Hệ thống RMA</div><div class="text-xs text-slate-400">Hủy đơn, trả hàng, hoàn tiền</div></div></div>
       <div class="relative space-y-6">
         <h1 class="text-4xl font-bold leading-tight">Cổng nội bộ<br><span class="text-blue-400">xử lý hủy đơn & trả hàng</span></h1>
         <p class="text-slate-400 max-w-md">Mỗi vai trò chỉ thấy phần việc của mình. Mọi quy tắc nghiệp vụ được kiểm tra ở phía máy chủ, mọi thao tác được ghi lịch sử.</p>
@@ -294,7 +298,7 @@ function renderLogin(msg) {
 }
 async function afterLogin() {
   try { me = await rpc('rma_toi'); }
-  catch (e) { renderLogin(e.message); return; }
+  catch (e) { renderLogin(viTxt(e.message)); return; }
   if (!me) { await sb.auth.signOut(); renderLogin('Tài khoản này chưa được cấp vai trò nhân viên trong hệ thống RMA. Liên hệ Quản trị IT.'); return; }
   renderShell();
   startLive();
@@ -327,7 +331,7 @@ function renderShell() {
     <aside id="sidebar" class="fixed inset-y-0 left-0 z-30 w-64 bg-slate-950 text-slate-300 flex flex-col -translate-x-full lg:translate-x-0 transition-transform">
       <div class="h-16 flex items-center gap-3 px-5 border-b border-white/10">
         <div class="size-9 rounded-xl bg-blue-600 text-white grid place-items-center font-bold">↺</div>
-        <div><div class="text-white font-semibold leading-tight">RMA System</div><div class="text-[11px] text-slate-500">Cancel & Return Management</div></div>
+        <div><div class="text-white font-semibold leading-tight">Hệ thống RMA</div><div class="text-[11px] text-slate-500">Hủy đơn, trả hàng, hoàn tiền</div></div>
       </div>
       <nav id="nav" class="flex-1 px-3 py-4 space-y-1 overflow-y-auto"></nav>
       <div class="p-3 border-t border-white/10">
@@ -380,7 +384,7 @@ function route() {
   renderNav();
   $('content').innerHTML = `<div class="text-sm text-slate-400 p-6">Đang tải…</div>`;
   const fn = { home: viewHome, drafts: viewDrafts, requests: viewRequests, orders: viewOrders, reports: viewReports, logs: viewLogs, staff: viewStaff, policy: viewPolicy }[v];
-  fn().catch(e => { $('content').innerHTML = note(esc(e.message), 'rose'); });
+  fn().catch(e => { $('content').innerHTML = note(esc(viTxt(e.message)), 'rose'); });
   refreshBadges();
 }
 function go(v) { if (location.hash.slice(1) === v) route(); else location.hash = v; }
@@ -604,7 +608,7 @@ function flowHtml(d) {
 function checksHtml(list, compact) {
   return `<ul class="space-y-2">${(list || []).map(c => `<li class="flex gap-2 text-sm">
     <span class="mt-0.5 size-5 shrink-0 rounded-full grid place-items-center text-white text-xs ${c.ok ? 'bg-emerald-500' : c.chan_tao ? 'bg-rose-500' : 'bg-amber-500'}">${c.ok ? '✓' : '!'}</span>
-    <div><div class="font-medium">${esc(c.fr)} · ${esc(c.ten)}</div><div class="text-slate-500 text-xs">${esc(c.chi_tiet)}${!c.ok ? (c.chan_tao ? ' — chặn tạo' : ' — chặn duyệt') : ''}</div></div></li>`).join('')}</ul>`;
+    <div><div class="font-medium">${esc(c.fr)} · ${esc(c.ten)}</div><div class="text-slate-500 text-xs">${esc(viTxt(c.chi_tiet))}${!c.ok ? (c.chan_tao ? ' — chặn tạo' : ' — chặn duyệt') : ''}</div></div></li>`).join('')}</ul>`;
 }
 function photosHtml(list, emptyText = 'Chưa có ảnh') {
   if (!list || !list.length) return `<div class="text-sm text-slate-400">${emptyText}</div>`;
@@ -617,7 +621,7 @@ function historyHtml(list) {
     <span class="absolute -left-[7px] mt-1.5 size-3 rounded-full ${i === 0 ? 'bg-blue-600' : 'bg-slate-300'}"></span>
     <div class="text-sm font-medium">${esc(l.action)}</div>
     <div class="text-xs text-slate-500">${fmt(l.acted_at)} · ${esc(l.actor)}${l.to_status ? ` · ${l.from_status ? esc(vn('status', l.from_status)) + ' → ' : ''}<b>${esc(vn('status', l.to_status))}</b>` : ''}</div>
-    ${l.detail ? `<div class="text-xs text-slate-600 mt-0.5">${esc(l.detail)}</div>` : ''}</li>`).join('')}</ol>
+    ${l.detail ? `<div class="text-xs text-slate-600 mt-0.5">${esc(viTxt(l.detail))}</div>` : ''}</li>`).join('')}</ol>
     <div class="text-[11px] text-slate-400 mt-3">Lịch sử chỉ ghi thêm, không có nút sửa (FR-38).</div>`;
 }
 const section = (title, body, extra = '') => `<div class="card"><div class="card-h text-sm">${title}${extra}</div><div class="p-5">${body}</div></div>`;
@@ -672,7 +676,7 @@ function htmlRequest(d) {
 
   const risk = d.rui_ro;
   const riskBox = isRet && ['Customer care', 'Technical staff'].includes(me.role) ? section('Cảnh báo rủi ro khách hàng (FR-41)', risk
-    ? `<div class="flex items-center gap-2 mb-2">${riskTag(risk.risk_level)}<span class="text-xs text-slate-500">${fmt(risk.assessed_at)}</span></div><div class="text-sm text-slate-600">${esc(risk.explanation)}</div>`
+    ? `<div class="flex items-center gap-2 mb-2">${riskTag(risk.risk_level)}<span class="text-xs text-slate-500">${fmt(risk.assessed_at)}</span></div><div class="text-sm text-slate-600">${esc(viTxt(risk.explanation))}</div>`
     : '<div class="text-sm text-slate-400">Chưa đánh giá.</div>', me.role === 'Customer care' && !['Completed', 'Withdrawn', 'Rejected'].includes(r.status) ? `<button data-act="risk" class="ml-auto text-xs text-blue-700 font-medium">Đánh giá lại</button>` : '') : '';
 
   const draft = d.ban_nhap ? section(`Bản nháp chatbot ${esc(d.ban_nhap.draft_id)}`, `<div class="text-sm space-y-1"><div>Khách khai đơn <b>${esc(d.ban_nhap.stated_order_code)}</b> · liên hệ <b>${esc(d.ban_nhap.stated_contact)}</b></div>
@@ -862,7 +866,7 @@ async function renderDraft() {
         <dt class="text-slate-500">Liên hệ</dt><dd>${esc(b.stated_contact)}</dd>
         <dt class="text-slate-500">Lý do</dt><dd>${esc(vn('reason', b.reason_code))}</dd>
         <dt class="text-slate-500">Chi tiết</dt><dd>${esc(b.stated_details)}</dd>
-        <dt class="text-slate-500">Checklist ảnh</dt><dd>${b.checklist_complete ? '<span class="text-emerald-700">Đủ theo hướng dẫn</span>' : '<span class="text-amber-700">Chưa đủ — có thể đề nghị khách bổ sung</span>'}</dd></dl>`)}
+        <dt class="text-slate-500">Danh sách ảnh</dt><dd>${b.checklist_complete ? '<span class="text-emerald-700">Đủ theo hướng dẫn</span>' : '<span class="text-amber-700">Chưa đủ — có thể đề nghị khách bổ sung</span>'}</dd></dl>`)}
       ${section(`Ảnh khách gửi · ${d.anh.length}`, photosHtml(d.anh.map(p => ({ ...p, stage: 'Chatbot' })), 'Khách chưa gửi ảnh'))}
     </div>
     <div>${canIntake ? section('Tiếp nhận: xác minh đơn thật và tạo yêu cầu trả hàng (UC08)', `
@@ -911,7 +915,7 @@ function scheduleCheck(p) {
       const res = await rpc('rma_kiem_tra', { p_loai: f.type, p_order_id: f.order_id, p_ly_do: $(`${p}-reason`).value, p_dong: f.type === 'Return' ? formLines(p) : [] });
       $(`${p}-checks`).innerHTML = checksHtml(res.kiem_tra) + (res.ok_tao && !res.ok_duyet ? '<div class="mt-2 text-xs text-amber-700">Tạo được nhưng chưa đủ điều kiện duyệt — cảnh báo lúc tiếp nhận không phải là duyệt.</div>' : '');
       $(`${p}-submit`).disabled = !res.ok_tao;
-    } catch (e) { $(`${p}-checks`).innerHTML = `<span class="text-rose-700">${esc(e.message)}</span>`; }
+    } catch (e) { $(`${p}-checks`).innerHTML = `<span class="text-rose-700">${esc(viTxt(e.message))}</span>`; }
   }, 350);
   runCheck[p]();
 }
@@ -946,7 +950,7 @@ async function loadOrder(id) {
   box.innerHTML = '<div class="text-sm text-slate-400">Đang tải…</div>';
   let d;
   try { d = await rpc('rma_tra_cuu_don', { p_order_id: id }); }
-  catch (e) { box.innerHTML = note(esc(e.message), 'rose'); return; }
+  catch (e) { box.innerHTML = note(esc(viTxt(e.message)), 'rose'); return; }
   const o = d.don, gn = d.giao_nhan, pf = d.thanh_toan, isCS = me.role === 'Customer care', isKT = me.role === 'Accountant';
   box.innerHTML = `<div class="space-y-5">
     <div class="card p-5 flex flex-wrap gap-x-8 gap-y-2 items-center">
@@ -1037,7 +1041,7 @@ async function loadLogs() {
     ${rows.map(l => `<tr ${l.request_id ? `data-act="open-rq" data-id="${esc(l.request_id)}" class="cursor-pointer hover:bg-slate-50"` : l.draft_id ? `data-act="open-dr" data-id="${esc(l.draft_id)}" class="cursor-pointer hover:bg-slate-50"` : ''}>
       <td class="whitespace-nowrap">${fmt(l.acted_at)}</td><td class="font-medium whitespace-nowrap">${esc(l.request_id || l.draft_id || l.order_id || '—')}</td><td>${esc(l.action)}</td>
       <td class="whitespace-nowrap">${l.to_status ? `${l.from_status ? esc(vn('status', l.from_status)) + ' → ' : ''}${badge(l.to_status)}` : '—'}</td>
-      <td>${esc(l.actor)}${l.actor_role ? `<div class="text-xs text-slate-500">${esc(vn('role', l.actor_role))}</div>` : ''}</td><td class="text-slate-600 max-w-md">${esc(l.detail || '')}</td></tr>`).join('')}</tbody></table>` : empty('Không có thao tác nào');
+      <td>${esc(l.actor)}${l.actor_role ? `<div class="text-xs text-slate-500">${esc(vn('role', l.actor_role))}</div>` : ''}</td><td class="text-slate-600 max-w-md">${esc(viTxt(l.detail))}</td></tr>`).join('')}</tbody></table>` : empty('Không có thao tác nào');
 }
 async function viewStaff() {
   const rows = await rpc('it_ds_nhan_vien');
@@ -1064,17 +1068,17 @@ async function viewPolicy() {
         <div class="grid grid-cols-2 gap-4 mt-3">
           <div><div class="text-3xl font-bold text-blue-700">${esc(cur.return_window_days)} ngày</div><div class="text-xs text-slate-500">Thời hạn trả R (FR-21)</div></div>
           <div><div class="text-3xl font-bold">${esc(cur.risk_window_days)} ngày</div><div class="text-xs text-slate-500">Cửa sổ đánh giá rủi ro (FR-41)</div></div>
-          <div class="col-span-2 text-sm"><b>High</b>: ≥ ${esc(cur.high_min_returns)} lần trả và ≥ ${esc(cur.high_min_reasons)} lý do khác nhau · <b>Medium</b>: ≥ ${esc(cur.medium_min_returns)} lần · còn lại <b>Low</b> · chưa có lịch sử: <i>Not enough data</i>. Chỉ cảnh báo, không tự quyết.</div></div></div>
+          <div class="col-span-2 text-sm"><b>Cao</b>: ≥ ${esc(cur.high_min_returns)} lần trả và ≥ ${esc(cur.high_min_reasons)} lý do khác nhau · <b>Trung bình</b>: ≥ ${esc(cur.medium_min_returns)} lần · còn lại <b>Thấp</b> · chưa có lịch sử: <i>Chưa đủ dữ liệu</i>. Chỉ cảnh báo, không tự quyết.</div></div></div>
       ${isIT ? `<div class="card"><div class="card-h text-sm">Tạo phiên bản chính sách mới (UC27)</div><div class="p-5 grid grid-cols-2 gap-3">
         <div><label class="lbl">Thời hạn trả R (ngày)</label><input id="pol-r" type="number" min="1" max="90" value="${esc(cur.return_window_days)}" class="inp"></div>
         <div><label class="lbl">Cửa sổ rủi ro (ngày)</label><input id="pol-w" type="number" min="1" max="365" value="${esc(cur.risk_window_days)}" class="inp"></div>
-        <div><label class="lbl">High: số lần ≥</label><input id="pol-hl" type="number" min="1" value="${esc(cur.high_min_returns)}" class="inp"></div>
-        <div><label class="lbl">High: số lý do ≥</label><input id="pol-hr" type="number" min="1" value="${esc(cur.high_min_reasons)}" class="inp"></div>
-        <div><label class="lbl">Medium: số lần ≥</label><input id="pol-ml" type="number" min="1" value="${esc(cur.medium_min_returns)}" class="inp"></div>
+        <div><label class="lbl">Mức Cao: số lần ≥</label><input id="pol-hl" type="number" min="1" value="${esc(cur.high_min_returns)}" class="inp"></div>
+        <div><label class="lbl">Mức Cao: số lý do ≥</label><input id="pol-hr" type="number" min="1" value="${esc(cur.high_min_reasons)}" class="inp"></div>
+        <div><label class="lbl">Mức Trung bình: số lần ≥</label><input id="pol-ml" type="number" min="1" value="${esc(cur.medium_min_returns)}" class="inp"></div>
         <div class="flex items-end"><button data-act="policy-create" class="btn-p w-full">Áp dụng phiên bản mới</button></div>
         <div class="col-span-2 text-xs text-slate-500">Yêu cầu cũ giữ phiên bản chính sách lúc tạo; yêu cầu mới dùng phiên bản mới.</div></div></div>` : ''}
     </div>
-    <div class="card overflow-hidden"><div class="card-h text-sm">Các phiên bản (D7)</div><div class="overflow-x-auto"><table class="tbl"><thead><tr><th>Phiên bản</th><th class="text-right">R</th><th class="text-right">Cửa sổ</th><th>High</th><th class="text-right">Medium</th><th>Hiệu lực từ</th><th>Người tạo</th></tr></thead><tbody>
+    <div class="card overflow-hidden"><div class="card-h text-sm">Các phiên bản (D7)</div><div class="overflow-x-auto"><table class="tbl"><thead><tr><th>Phiên bản</th><th class="text-right">R</th><th class="text-right">Cửa sổ</th><th>Mức Cao</th><th class="text-right">Mức Trung bình</th><th>Hiệu lực từ</th><th>Người tạo</th></tr></thead><tbody>
       ${rows.map(p => `<tr><td class="font-medium">v${p.policy_version} ${p.is_active ? '<span class="tag bg-emerald-50 text-emerald-700 ring-emerald-200">đang dùng</span>' : ''}</td><td class="text-right">${p.return_window_days}</td><td class="text-right">${p.risk_window_days}</td>
         <td>≥${p.high_min_returns} lần, ≥${p.high_min_reasons} lý do</td><td class="text-right">≥${p.medium_min_returns}</td><td>${fmt(p.effective_from)}</td><td>${esc(p.created_by_name)}</td></tr>`).join('')}</tbody></table></div></div></div>`;
 }
@@ -1216,7 +1220,7 @@ const ACT = {
           ${o.giao_nhan ? `${esc(vn('handover', o.giao_nhan.handover_status))}${o.giao_nhan.received_date ? ', nhận ' + fmtD(o.giao_nhan.received_date) : ''}` : '<span class="text-amber-700">chưa xác minh giao nhận</span>'}</div>`
         + createFormHtml('ik', o, { type: 'Return', fixedType: true, draft_id: b.draft_id, reason: b.reason_code, note: `Tiếp nhận từ bản nháp ${b.draft_id}; khách liên hệ ${b.stated_contact}` });
       scheduleCheck('ik');
-    } catch (e) { box.innerHTML = note(esc(e.message), 'rose'); }
+    } catch (e) { box.innerHTML = note(esc(viTxt(e.message)), 'rose'); }
   },
   'csv-template': () => exportCsv('mau_nhap_don.csv',
     ['source', 'order_id', 'line_id', 'customer_id', 'product_id', 'variant', 'quantity', 'line_price', 'order_date', 'source_status', 'historical_returned_qty', 'product_name', 'category'],
@@ -1297,7 +1301,7 @@ document.addEventListener('click', async e => {
   e.preventDefault();
   const fn = ACT[el.dataset.act];
   if (!fn) return;
-  try { await fn(el, e); } catch (err) { toast(err.message || String(err), 'err'); }
+  try { await fn(el, e); } catch (err) { toast(viTxt(err.message || String(err)), 'err'); }
 });
 
 boot();
