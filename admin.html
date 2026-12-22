@@ -1,0 +1,1306 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cổng nội bộ RMA — CSKH · Kho · Kế toán · Quản trị</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="config.js"></script>
+<style type="text/tailwindcss">
+  @theme { --font-sans: "Be Vietnam Pro", ui-sans-serif, system-ui, sans-serif; }
+  @layer components {
+    .card { @apply bg-white rounded-2xl ring-1 ring-slate-200 shadow-sm; }
+    .card-h { @apply px-5 py-3.5 border-b border-slate-100 flex items-center gap-2 font-semibold; }
+    .inp { @apply w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 disabled:bg-slate-100 disabled:text-slate-500; }
+    .lbl { @apply block text-xs font-medium text-slate-600 mb-1; }
+    .btn { @apply inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition disabled:opacity-40 disabled:cursor-not-allowed; }
+    .btn-p { @apply inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition disabled:opacity-40 disabled:cursor-not-allowed bg-blue-700 text-white hover:bg-blue-800; }
+    .btn-g { @apply inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition disabled:opacity-40 disabled:cursor-not-allowed bg-emerald-600 text-white hover:bg-emerald-700; }
+    .btn-r { @apply inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition disabled:opacity-40 disabled:cursor-not-allowed bg-rose-600 text-white hover:bg-rose-700; }
+    .btn-o { @apply inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition disabled:opacity-40 disabled:cursor-not-allowed bg-white text-slate-700 ring-1 ring-slate-300 hover:bg-slate-50; }
+    .tbl { @apply w-full text-sm; }
+    .tbl th { @apply text-left font-medium text-slate-500 text-xs uppercase tracking-wide px-3 py-2 bg-slate-50 border-b border-slate-200 whitespace-nowrap; }
+    .tbl td { @apply px-3 py-2.5 border-b border-slate-100 align-top; }
+    .tag { @apply inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1; }
+  }
+</style>
+<style>
+  body { -webkit-font-smoothing: antialiased; }
+  .toast-in { animation: tIn .25s ease-out both } @keyframes tIn { from { opacity: 0; transform: translateY(8px) } to { opacity: 1; transform: none } }
+  .pulse-dot { animation: pd 1.6s infinite } @keyframes pd { 0% { box-shadow: 0 0 0 0 rgba(16,185,129,.6) } 70% { box-shadow: 0 0 0 7px rgba(16,185,129,0) } 100% { box-shadow: 0 0 0 0 rgba(16,185,129,0) } }
+  .row-new { animation: rn 2.5s ease-out } @keyframes rn { 0% { background: #dbeafe } 100% { background: transparent } }
+</style>
+</head>
+<body class="bg-slate-100 text-slate-800 font-sans">
+<div id="screen"></div>
+<div id="drawer" class="fixed inset-0 z-40 hidden">
+  <div data-act="close-drawer" class="absolute inset-0 bg-slate-900/40"></div>
+  <div id="drawerPanel" class="absolute inset-y-0 right-0 w-full max-w-[1180px] bg-slate-50 shadow-2xl overflow-y-auto"></div>
+</div>
+<div id="toasts" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 items-end w-[min(420px,calc(100vw-2rem))]"></div>
+
+<script>
+'use strict';
+// =====================================================================================
+// 0. CẤU HÌNH, NHÃN, TIỆN ÍCH
+// =====================================================================================
+const CFG = window.RMA_CONFIG || {};
+const BUCKET = 'rma-evidence';
+const MAX_BYTES = 5 * 1024 * 1024;
+const ALL = ['Customer care', 'Warehouse staff', 'Accountant', 'Technical staff'];
+const DEMO = [['cskh@example.com', 'CSKH', 'Duyệt yêu cầu, tiếp nhận bản nháp, vận đơn, kết luận ngoại lệ'],
+              ['kho@example.com', 'Kho / QC', 'Nhận hàng hoàn, kiểm định, báo bất thường, chốt'],
+              ['ketoan@example.com', 'Kế toán', 'Xác minh thanh toán, lập & xác nhận phiếu hoàn'],
+              ['admin@example.com', 'Quản trị IT', 'Tài khoản, chính sách, báo cáo, lịch sử']];
+const DEMO_PASS = 'Rma@2026';
+const SAMPLE_ORDERS = ['a1001', 'a1002', 'a1003', 'a1004', 'a1005', 'a1006', 'a1007', 'a1008', '77201', '77202', '77203'];
+
+const L = {
+  status: { 'Pending review': 'Chờ duyệt', 'Withdrawn': 'Đã rút', 'Rejected': 'Đã từ chối', 'Awaiting returned goods': 'Chờ nhận hàng hoàn',
+            'Awaiting verification': 'Chờ xác minh', 'Awaiting refund': 'Chờ hoàn tiền', 'Ready to close': 'Sẵn sàng đóng', 'Refunded': 'Đã hoàn tiền',
+            'Completed': 'Hoàn tất', 'Awaiting staff intake': 'Chờ CSKH tiếp nhận', 'Accepted': 'Đã tiếp nhận',
+            'Pending confirmation': 'Chờ xác nhận', 'Confirmed': 'Đã xác nhận' },
+  type: { Return: 'Trả hàng', Cancellation: 'Hủy đơn' },
+  reason: { 'Damaged': 'Hàng lỗi / hư hỏng', 'Wrong item': 'Giao sai hàng', 'Not as described': 'Không đúng mô tả', 'Changed mind': 'Đổi ý',
+            'Delivery too slow': 'Giao quá chậm', 'Ordered twice': 'Đặt trùng đơn' },
+  result: { 'Intact': 'Nguyên vẹn', 'Damaged': 'Hư hỏng', 'Wrong item': 'Sai hàng', 'Missing parts': 'Thiếu hàng / phụ kiện' },
+  disp: { 'Restock': 'Nhập lại kho', 'Quarantine': 'Cách ly', 'Send back to customer': 'Trả lại khách' },
+  exc: { 'Empty parcel': 'Kiện rỗng', 'Quantity mismatch': 'Sai số lượng', 'Wrong item': 'Sai hàng', 'Damaged': 'Hư hỏng', 'Other': 'Khác' },
+  role: { 'Customer care': 'CSKH', 'Warehouse staff': 'Kho / QC', 'Accountant': 'Kế toán', 'Technical staff': 'Quản trị IT' },
+  pay: { 'COD': 'COD (thu hộ)', 'Card': 'Thẻ', 'E-wallet': 'Ví điện tử', 'Bank': 'Chuyển khoản' },
+  handover: { 'Still in warehouse': 'Còn trong kho', 'Handed over': 'Đã bàn giao vận chuyển' },
+  risk: { 'High': 'Cao', 'Medium': 'Trung bình', 'Low': 'Thấp', 'Not enough data': 'Chưa đủ dữ liệu' },
+  stage: { 'Chatbot': 'Khách gửi (chatbot)', 'Customer care': 'CSKH đính kèm', 'Inspection': 'Kho chụp khi kiểm' }
+};
+const RETURN_REASONS = ['Damaged', 'Wrong item', 'Not as described', 'Changed mind'];
+const CANCEL_REASONS = ['Changed mind', 'Delivery too slow', 'Ordered twice'];
+const STATUSES = ['Pending review', 'Awaiting returned goods', 'Awaiting verification', 'Awaiting refund', 'Ready to close', 'Refunded', 'Completed', 'Rejected', 'Withdrawn'];
+const ST_STYLE = {
+  'Pending review': 'bg-amber-50 text-amber-800 ring-amber-200', 'Withdrawn': 'bg-slate-100 text-slate-600 ring-slate-300',
+  'Rejected': 'bg-rose-50 text-rose-700 ring-rose-200', 'Awaiting returned goods': 'bg-sky-50 text-sky-800 ring-sky-200',
+  'Awaiting verification': 'bg-orange-50 text-orange-800 ring-orange-300', 'Awaiting refund': 'bg-violet-50 text-violet-800 ring-violet-200',
+  'Ready to close': 'bg-teal-50 text-teal-800 ring-teal-200', 'Refunded': 'bg-emerald-50 text-emerald-800 ring-emerald-200',
+  'Completed': 'bg-green-600 text-white ring-green-700', 'Awaiting staff intake': 'bg-amber-50 text-amber-800 ring-amber-200',
+  'Accepted': 'bg-blue-50 text-blue-800 ring-blue-200', 'Pending confirmation': 'bg-violet-50 text-violet-800 ring-violet-200',
+  'Confirmed': 'bg-emerald-50 text-emerald-800 ring-emerald-200'
+};
+const RISK_STYLE = { 'High': 'bg-rose-600 text-white ring-rose-700', 'Medium': 'bg-amber-100 text-amber-900 ring-amber-300',
+                     'Low': 'bg-emerald-50 text-emerald-800 ring-emerald-200', 'Not enough data': 'bg-slate-100 text-slate-600 ring-slate-300' };
+const ICON = {
+  home: 'M2.25 12l8.954-8.955a1.126 1.126 0 011.591 0L21.75 12M4.5 9.75v10.125c0 .621.504 1.125 1.125 1.125H9.75v-4.875c0-.621.504-1.125 1.125-1.125h2.25c.621 0 1.125.504 1.125 1.125V21h4.125c.621 0 1.125-.504 1.125-1.125V9.75',
+  chat: 'M8.625 12a.375.375 0 11-.75 0 .375.375 0 01.75 0zm4.125 0a.375.375 0 11-.75 0 .375.375 0 01.75 0zm4.125 0a.375.375 0 11-.75 0 .375.375 0 01.75 0zM2.25 12.76c0 1.6 1.123 2.994 2.707 3.227 1.087.16 2.185.283 3.293.369V21l4.184-4.183a1.14 1.14 0 01.778-.332 48.29 48.29 0 005.83-.498c1.585-.233 2.708-1.626 2.708-3.228V6.741c0-1.602-1.123-2.995-2.707-3.228A48.394 48.394 0 0012 3c-2.392 0-4.744.175-7.043.513C3.373 3.746 2.25 5.14 2.25 6.741v6.018z',
+  list: 'M8.25 6.75h12M8.25 12h12m-12 5.25h12M3.75 6.75h.007v.008H3.75V6.75zm0 5.25h.007v.008H3.75V12zm0 5.25h.007v.008H3.75v-.008z',
+  box: 'M20.25 7.5l-.625 10.632a2.25 2.25 0 01-2.247 2.118H6.622a2.25 2.25 0 01-2.247-2.118L3.75 7.5M10 11.25h4M3.375 7.5h17.25c.621 0 1.125-.504 1.125-1.125v-1.5c0-.621-.504-1.125-1.125-1.125H3.375c-.621 0-1.125.504-1.125 1.125v1.5c0 .621.504 1.125 1.125 1.125z',
+  chart: 'M3 13.125C3 12.504 3.504 12 4.125 12h2.25c.621 0 1.125.504 1.125 1.125v6.75C7.5 20.496 6.996 21 6.375 21h-2.25A1.125 1.125 0 013 19.875v-6.75zM9.75 8.625c0-.621.504-1.125 1.125-1.125h2.25c.621 0 1.125.504 1.125 1.125v11.25c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 01-1.125-1.125V8.625zM16.5 4.125c0-.621.504-1.125 1.125-1.125h2.25C20.496 3 21 3.504 21 4.125v15.75c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 01-1.125-1.125V4.125z',
+  clock: 'M12 6v6h4.5m4.5 0a9 9 0 11-18 0 9 9 0 0118 0z',
+  users: 'M15 19.128a9.38 9.38 0 002.625.372 9.337 9.337 0 004.121-.952 4.125 4.125 0 00-7.533-2.493M15 19.128v-.003c0-1.113-.285-2.16-.786-3.07M15 19.128v.106A12.318 12.318 0 018.624 21c-2.331 0-4.512-.645-6.374-1.766l-.001-.109a6.375 6.375 0 0111.964-3.07M12 6.375a3.375 3.375 0 11-6.75 0 3.375 3.375 0 016.75 0zm8.25 2.25a2.625 2.625 0 11-5.25 0 2.625 2.625 0 015.25 0z',
+  cog: 'M9.594 3.94c.09-.542.56-.94 1.11-.94h2.593c.55 0 1.02.398 1.11.94l.213 1.281c.063.374.313.686.645.87.074.04.147.083.22.127.325.196.72.257 1.075.124l1.217-.456a1.125 1.125 0 011.37.49l1.296 2.247a1.125 1.125 0 01-.26 1.431l-1.003.827c-.293.241-.438.613-.43.992a7.723 7.723 0 010 .255c-.008.378.137.75.43.991l1.004.827c.424.35.534.955.26 1.43l-1.298 2.247a1.125 1.125 0 01-1.369.491l-1.217-.456c-.355-.133-.75-.072-1.076.124a6.47 6.47 0 01-.22.128c-.331.183-.581.495-.644.869l-.213 1.281c-.09.543-.56.94-1.11.94h-2.594c-.55 0-1.019-.398-1.11-.94l-.213-1.281c-.062-.374-.312-.686-.644-.87a6.52 6.52 0 01-.22-.127c-.325-.196-.72-.257-1.076-.124l-1.217.456a1.125 1.125 0 01-1.369-.49l-1.297-2.247a1.125 1.125 0 01.26-1.431l1.004-.827c.292-.24.437-.613.43-.991a6.932 6.932 0 010-.255c.007-.38-.138-.751-.43-.992l-1.004-.827a1.125 1.125 0 01-.26-1.43l1.297-2.247a1.125 1.125 0 011.37-.491l1.216.456c.356.133.751.072 1.076-.124.072-.044.146-.086.22-.128.332-.183.582-.495.644-.869l.214-1.28zM15 12a3 3 0 11-6 0 3 3 0 016 0z',
+  logout: 'M15.75 9V5.25A2.25 2.25 0 0013.5 3h-6a2.25 2.25 0 00-2.25 2.25v13.5A2.25 2.25 0 007.5 21h6a2.25 2.25 0 002.25-2.25V15m3 0l3-3m0 0l-3-3m3 3H9',
+  x: 'M6 18L18 6M6 6l12 12',
+  menu: 'M3.75 6.75h16.5M3.75 12h16.5m-16.5 5.25h16.5',
+  warn: 'M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z',
+  check: 'M4.5 12.75l6 6 9-13.5',
+  photo: 'M2.25 15.75l5.159-5.159a2.25 2.25 0 013.182 0l5.159 5.159m-1.5-1.5l1.409-1.409a2.25 2.25 0 013.182 0l2.909 2.909M3.75 21h16.5A2.25 2.25 0 0022.5 18.75V5.25A2.25 2.25 0 0020.25 3H3.75A2.25 2.25 0 001.5 5.25v13.5A2.25 2.25 0 003.75 21z',
+  bolt: 'M3.75 13.5l10.5-11.25L12 10.5h8.25L9.75 21.75 12 13.5H3.75z'
+};
+const ico = (n, cls = 'size-5') => `<svg class="${cls} shrink-0" fill="none" viewBox="0 0 24 24" stroke-width="1.7" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="${ICON[n]}"/></svg>`;
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const vn = (map, k) => (L[map] && L[map][k]) || k || '';
+const fmt = ts => ts ? new Intl.DateTimeFormat('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(ts)) : '—';
+const fmtD = d => { if (!d) return '—'; const [y, m, dd] = String(d).slice(0, 10).split('-'); return `${dd}/${m}/${y}`; };
+const todayVN = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' }).format(new Date());
+const money = n => n == null || n === '' ? '—' : new Intl.NumberFormat('vi-VN').format(Number(n)) + ' đ';
+const num = n => new Intl.NumberFormat('vi-VN').format(Number(n || 0));
+const badge = s => `<span class="tag ${ST_STYLE[s] || 'bg-slate-100 text-slate-700 ring-slate-200'}" title="${esc(s)}">${esc(vn('status', s))}</span>`;
+const typeTag = t => `<span class="tag ${t === 'Return' ? 'bg-blue-50 text-blue-800 ring-blue-200' : 'bg-fuchsia-50 text-fuchsia-800 ring-fuchsia-200'}">${esc(vn('type', t))}</span>`;
+const riskTag = r => `<span class="tag ${RISK_STYLE[r] || ''}">${esc(vn('risk', r))}</span>`;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
+const opts = (map, keys, sel) => keys.map(k => `<option value="${esc(k)}" ${k === sel ? 'selected' : ''}>${esc(L[map][k] || k)}</option>`).join('');
+const empty = (t) => `<div class="text-sm text-slate-400 px-5 py-6 text-center">${esc(t)}</div>`;
+const note = (t, tone = 'slate') => `<div class="rounded-xl bg-${tone}-50 ring-1 ring-${tone}-200 text-${tone}-900 px-4 py-3 text-sm">${t}</div>`;
+function uuid() {
+  if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+  const b = crypto.getRandomValues(new Uint8Array(16)); b[6] = (b[6] & 15) | 64; b[8] = (b[8] & 63) | 128;
+  const h = [...b].map(x => x.toString(16).padStart(2, '0')).join('');
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
+
+function toast(msg, kind = 'ok', ms) {
+  const tone = { ok: 'bg-emerald-600 text-white', err: 'bg-rose-600 text-white', info: 'bg-slate-800 text-white', live: 'bg-white text-slate-800 ring-1 ring-blue-200' }[kind];
+  const d = document.createElement('div');
+  d.className = `toast-in rounded-xl shadow-lg px-4 py-3 text-sm w-full ${tone}`;
+  d.innerHTML = kind === 'live' ? `<div class="flex gap-2 items-start"><span class="mt-1 size-2 rounded-full bg-blue-600 pulse-dot shrink-0"></span><div>${msg}</div></div>` : esc(msg);
+  $('toasts').appendChild(d);
+  setTimeout(() => { d.style.transition = 'opacity .3s'; d.style.opacity = '0'; setTimeout(() => d.remove(), 300); }, ms || (kind === 'err' ? 9000 : 4500));
+}
+
+function friendly(err) {
+  const m = (err && (err.message || err.error_description || err.msg)) || String(err);
+  if (/Failed to fetch|NetworkError|Load failed/i.test(m)) return 'Không kết nối được máy chủ. Kiểm tra mạng rồi thử lại.';
+  if ((err && err.code === 'PGRST202') || /Could not find the function/i.test(m)) return 'Máy chủ chưa được cài đặt: hãy chạy file supabase_setup.sql trong Supabase (Bước 1).';
+  if (/JWT expired|invalid JWT|refresh_token/i.test(m)) return 'Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại.';
+  if (/Invalid API key|No API key/i.test(m)) return 'Mã kết nối Supabase trong config.js chưa đúng.';
+  if (/Invalid login credentials/i.test(m)) return 'Sai email hoặc mật khẩu.';
+  if (/Email not confirmed/i.test(m)) return 'Email chưa được xác nhận. Quản trị hãy tạo lại tài khoản hoặc bật "Auto Confirm" khi tạo user.';
+  if (/mime type|invalid_mime_type/i.test(m)) return 'Chỉ nhận ảnh JPG hoặc PNG.';
+  if (/maximum allowed size|Payload too large|too large/i.test(m)) return 'Ảnh vượt quá 5 MB.';
+  if (/permission denied|row-level security/i.test(m)) return 'Bạn không có quyền thực hiện thao tác này.';
+  return m;
+}
+
+let sb = null, me = null, liveChannel = null, liveOk = false, pollTimer = null, currentView = null, drawerState = null;
+async function rpc(fn, args) {
+  const { data, error } = await sb.rpc(fn, args || {});
+  if (error) throw new Error(friendly(error));
+  return data;
+}
+async function busy(el, fn) {
+  const old = el.innerHTML; el.disabled = true; el.innerHTML = `<span class="inline-block size-4 rounded-full border-2 border-current border-r-transparent animate-spin"></span> Đang xử lý…`;
+  try { return await fn(); } finally { el.disabled = false; el.innerHTML = old; }
+}
+
+// NFR-06: kiểm nội dung (magic bytes), JPG/PNG, ≤ 5 MB; tên file do hệ thống sinh
+async function prepareImage(file) {
+  const h = new Uint8Array(await file.slice(0, 8).arrayBuffer());
+  const jpg = h[0] === 0xFF && h[1] === 0xD8 && h[2] === 0xFF;
+  const png = h[0] === 0x89 && h[1] === 0x50 && h[2] === 0x4E && h[3] === 0x47;
+  if (!jpg && !png) throw new Error(`"${file.name}" không phải ảnh JPG/PNG.`);
+  if (file.size <= MAX_BYTES) return { blob: file, ext: jpg ? 'jpg' : 'png', mime: jpg ? 'image/jpeg' : 'image/png' };
+  const bmp = await createImageBitmap(file);
+  const s = Math.min(1, 2000 / Math.max(bmp.width, bmp.height));
+  const c = document.createElement('canvas'); c.width = Math.round(bmp.width * s); c.height = Math.round(bmp.height * s);
+  c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+  const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.85));
+  if (!blob || blob.size > MAX_BYTES) throw new Error(`"${file.name}" quá lớn (> 5 MB).`);
+  return { blob, ext: 'jpg', mime: 'image/jpeg' };
+}
+async function uploadFiles(inputId) {
+  const inp = $(inputId); const files = inp ? [...inp.files] : [];
+  if (files.length > 6) throw new Error('Mỗi lần tối đa 6 ảnh.');
+  const paths = [];
+  for (const f of files) {
+    const img = await prepareImage(f);
+    const path = `requests/${uuid()}.${img.ext}`;
+    const { error } = await sb.storage.from(BUCKET).upload(path, img.blob, { contentType: img.mime, upsert: false, cacheControl: '3600' });
+    if (error) throw new Error(friendly(error));
+    paths.push(path);
+  }
+  return paths;
+}
+async function hydratePhotos(root) {
+  const els = [...(root || document).querySelectorAll('[data-photo]')];
+  if (!els.length) return;
+  const { data, error } = await sb.storage.from(BUCKET).createSignedUrls(els.map(e => e.dataset.photo), 3600);
+  if (error || !data) return;
+  const map = Object.fromEntries(data.filter(x => x.signedUrl).map(x => [x.path, x.signedUrl]));
+  els.forEach(e => { const u = map[e.dataset.photo]; if (!u) return; e.href = u; const img = e.querySelector('img'); if (img) img.src = u; });
+}
+function exportCsv(filename, headers, rows) {
+  const q = v => { const s = v == null ? '' : String(v); return /[",;\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+  const csv = '\uFEFF' + [headers.map(q).join(','), ...rows.map(r => r.map(q).join(','))].join('\r\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+  a.download = filename; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+function parseCsv(text) {
+  text = text.replace(/^\uFEFF/, '');
+  const first = text.split(/\r?\n/)[0] || '';
+  const delim = (first.match(/;/g) || []).length > (first.match(/,/g) || []).length ? ';' : ',';
+  const rows = []; let row = [], cur = '', q = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (q) { if (ch === '"') { if (text[i + 1] === '"') { cur += '"'; i++; } else q = false; } else cur += ch; }
+    else if (ch === '"') q = true;
+    else if (ch === delim) { row.push(cur); cur = ''; }
+    else if (ch === '\n') { row.push(cur); rows.push(row); row = []; cur = ''; }
+    else if (ch !== '\r') cur += ch;
+  }
+  if (cur !== '' || row.length) { row.push(cur); rows.push(row); }
+  return rows.filter(r => r.some(c => c.trim() !== ''));
+}
+
+// =====================================================================================
+// 1. KHỞI ĐỘNG, ĐĂNG NHẬP (FR-01, FR-02)
+// =====================================================================================
+function configOk() {
+  return typeof CFG.SUPABASE_URL === 'string' && /^https?:\/\//.test(CFG.SUPABASE_URL)
+      && typeof CFG.SUPABASE_KEY === 'string' && CFG.SUPABASE_KEY.length > 20 && !/DÁN/.test(CFG.SUPABASE_KEY);
+}
+async function boot() {
+  if (!window.supabase) return renderFatal('Không tải được thư viện Supabase. Hãy kiểm tra kết nối Internet rồi tải lại trang.');
+  if (!configOk()) return renderFatal('Chưa kết nối Supabase. Hãy mở file <b>config.js</b>, dán <b>Project URL</b> và <b>Publishable key</b>, lưu lại rồi tải lại trang (xem Bước 4 trong hướng dẫn).');
+  sb = window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_KEY, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'rma-admin-auth' } });
+  sb.auth.onAuthStateChange(ev => { if (ev === 'SIGNED_OUT') setTimeout(() => { teardown(); renderLogin(); }, 0); });
+  const { data } = await sb.auth.getSession();
+  if (data && data.session) await afterLogin(); else renderLogin();
+}
+function renderFatal(html) {
+  $('screen').innerHTML = `<div class="min-h-screen grid place-items-center p-6"><div class="card max-w-lg p-6 space-y-3">
+    <div class="flex items-center gap-2 text-amber-700 font-semibold">${ico('warn')} Cần cấu hình</div><p class="text-sm text-slate-700">${html}</p></div></div>`;
+}
+function renderLogin(msg) {
+  $('screen').innerHTML = `
+  <div class="min-h-screen grid lg:grid-cols-[1.1fr_1fr]">
+    <div class="hidden lg:flex flex-col justify-between bg-slate-950 text-white p-12 relative overflow-hidden">
+      <div class="absolute -right-24 -top-24 size-96 rounded-full bg-blue-700/30 blur-3xl"></div>
+      <div class="flex items-center gap-3 relative"><div class="size-10 rounded-xl bg-blue-600 grid place-items-center font-bold text-lg">↺</div>
+        <div><div class="font-semibold">RMA System</div><div class="text-xs text-slate-400">Cancel & Return Management</div></div></div>
+      <div class="relative space-y-6">
+        <h1 class="text-4xl font-bold leading-tight">Cổng nội bộ<br><span class="text-blue-400">xử lý hủy đơn & trả hàng</span></h1>
+        <p class="text-slate-400 max-w-md">Mỗi vai trò chỉ thấy phần việc của mình. Mọi quy tắc nghiệp vụ được kiểm tra ở phía máy chủ, mọi thao tác được ghi lịch sử.</p>
+        <div class="grid grid-cols-2 gap-3 max-w-lg text-sm">
+          ${[['CSKH', 'Tiếp nhận, kiểm tra điều kiện, duyệt / từ chối'], ['Kho / QC', 'Nhận hàng hoàn, kiểm định, báo bất thường'], ['Kế toán', 'Hạn mức hoàn, lập & xác nhận phiếu'], ['Quản trị IT', 'Tài khoản, chính sách, báo cáo']]
+            .map(([a, b]) => `<div class="rounded-xl bg-white/5 ring-1 ring-white/10 p-3"><div class="font-semibold">${a}</div><div class="text-slate-400 text-xs mt-0.5">${b}</div></div>`).join('')}
+        </div>
+      </div>
+      <div class="text-xs text-slate-500 relative flex items-center gap-2">${ico('bolt', 'size-4')} Đồng bộ thời gian thực qua Supabase Realtime</div>
+    </div>
+    <div class="flex items-center justify-center p-6">
+      <div class="w-full max-w-sm space-y-6">
+        <div><h2 class="text-2xl font-bold">Đăng nhập</h2><p class="text-sm text-slate-500">Dùng tài khoản nhân viên do Quản trị IT cấp.</p></div>
+        <form id="loginForm" class="space-y-4">
+          <div><label class="lbl">Email</label><input id="lgEmail" type="email" required autocomplete="username" class="inp"></div>
+          <div><label class="lbl">Mật khẩu</label><input id="lgPass" type="password" required autocomplete="current-password" class="inp"></div>
+          <div id="lgErr" class="text-sm text-rose-700">${msg ? esc(msg) : ''}</div>
+          <button id="lgBtn" class="btn-p w-full py-2.5">Đăng nhập</button>
+        </form>
+        <div class="card p-4 space-y-2">
+          <div class="text-xs font-semibold text-slate-500 uppercase tracking-wide">Tài khoản demo · mật khẩu ${DEMO_PASS}</div>
+          ${DEMO.map(([e, r, d]) => `<button data-act="fill-demo" data-email="${e}" class="w-full text-left rounded-lg px-3 py-2 hover:bg-slate-50 ring-1 ring-slate-200">
+            <div class="flex justify-between text-sm"><span class="font-medium">${r}</span><span class="text-slate-500">${e}</span></div>
+            <div class="text-xs text-slate-500">${d}</div></button>`).join('')}
+        </div>
+        <a href="index.html" class="block text-center text-sm text-slate-500 hover:text-blue-700">← Sang Cổng Khách hàng</a>
+      </div>
+    </div>
+  </div>`;
+  $('loginForm').addEventListener('submit', async e => {
+    e.preventDefault();
+    $('lgErr').textContent = '';
+    await busy($('lgBtn'), async () => {
+      const { error } = await sb.auth.signInWithPassword({ email: $('lgEmail').value.trim(), password: $('lgPass').value });
+      if (error) { $('lgErr').textContent = friendly(error); return; }
+      await afterLogin();
+    });
+  });
+}
+async function afterLogin() {
+  try { me = await rpc('rma_toi'); }
+  catch (e) { renderLogin(e.message); return; }
+  if (!me) { await sb.auth.signOut(); renderLogin('Tài khoản này chưa được cấp vai trò nhân viên trong hệ thống RMA. Liên hệ Quản trị IT.'); return; }
+  renderShell();
+  startLive();
+  window.onhashchange = () => route();
+  route();
+}
+function teardown() {
+  if (liveChannel) { try { sb.removeChannel(liveChannel); } catch (e) {} liveChannel = null; }
+  if (pollTimer) clearInterval(pollTimer);
+  window.onhashchange = null; me = null; closeDrawer();
+}
+
+// =====================================================================================
+// 2. KHUNG ỨNG DỤNG, ĐIỀU HƯỚNG THEO VAI TRÒ
+// =====================================================================================
+const VIEWS = {
+  home:     { title: 'Việc cần làm',      icon: 'home',  roles: ALL },
+  drafts:   { title: 'Bản nháp chatbot',  icon: 'chat',  roles: ['Customer care', 'Technical staff'] },
+  requests: { title: 'Yêu cầu RMA',       icon: 'list',  roles: ALL },
+  orders:   { title: 'Đơn hàng',          icon: 'box',   roles: ['Customer care', 'Accountant', 'Technical staff'] },
+  reports:  { title: 'Báo cáo',           icon: 'chart', roles: ['Customer care', 'Technical staff'] },
+  logs:     { title: 'Lịch sử thao tác',  icon: 'clock', roles: ['Customer care', 'Technical staff'] },
+  staff:    { title: 'Nhân viên',         icon: 'users', roles: ['Technical staff'] },
+  policy:   { title: 'Chính sách',        icon: 'cog',   roles: ['Customer care', 'Technical staff'] }
+};
+const badges = { home: 0, drafts: 0 };
+function renderShell() {
+  $('screen').innerHTML = `
+  <div class="min-h-screen">
+    <aside id="sidebar" class="fixed inset-y-0 left-0 z-30 w-64 bg-slate-950 text-slate-300 flex flex-col -translate-x-full lg:translate-x-0 transition-transform">
+      <div class="h-16 flex items-center gap-3 px-5 border-b border-white/10">
+        <div class="size-9 rounded-xl bg-blue-600 text-white grid place-items-center font-bold">↺</div>
+        <div><div class="text-white font-semibold leading-tight">RMA System</div><div class="text-[11px] text-slate-500">Cancel & Return Management</div></div>
+      </div>
+      <nav id="nav" class="flex-1 px-3 py-4 space-y-1 overflow-y-auto"></nav>
+      <div class="p-3 border-t border-white/10">
+        <div class="rounded-xl bg-white/5 p-3">
+          <div class="text-white text-sm font-medium truncate">${esc(me.full_name)}</div>
+          <div class="text-xs text-slate-400 truncate">${esc(me.username)}</div>
+          <div class="mt-2 flex items-center justify-between">
+            <span class="tag bg-blue-600/20 text-blue-200 ring-blue-500/40">${esc(vn('role', me.role))}</span>
+            <button data-act="logout" class="text-xs text-slate-400 hover:text-white flex items-center gap-1">${ico('logout', 'size-4')} Đăng xuất</button>
+          </div>
+        </div>
+      </div>
+    </aside>
+    <div class="lg:pl-64">
+      <header class="h-16 bg-white/90 backdrop-blur border-b border-slate-200 sticky top-0 z-20 flex items-center gap-3 px-4 sm:px-6">
+        <button data-act="menu" class="lg:hidden p-2 -ml-2 rounded-lg hover:bg-slate-100">${ico('menu')}</button>
+        <h1 id="pageTitle" class="font-semibold text-lg truncate"></h1>
+        <div class="ml-auto flex items-center gap-4 text-xs text-slate-500">
+          <span id="liveState" class="flex items-center gap-2"></span>
+          <a href="index.html" target="_blank" class="hidden sm:inline hover:text-blue-700">Cổng Khách hàng ↗</a>
+        </div>
+      </header>
+      <main id="content" class="p-4 sm:p-6 max-w-[1400px]"></main>
+    </div>
+  </div>`;
+  renderNav(); setLive('CONNECTING');
+}
+function renderNav() {
+  const cur = currentView;
+  $('nav').innerHTML = Object.entries(VIEWS).filter(([, v]) => v.roles.includes(me.role)).map(([k, v]) => `
+    <a href="#${k}" class="flex items-center gap-3 rounded-lg px-3 py-2 text-sm ${k === cur ? 'bg-blue-600 text-white' : 'hover:bg-white/5 hover:text-white'}">
+      ${ico(v.icon)} <span class="flex-1">${v.title}</span>
+      ${badges[k] ? `<span class="tag ${k === cur ? 'bg-white text-blue-700 ring-white' : 'bg-rose-500 text-white ring-rose-500'}">${badges[k]}</span>` : ''}
+    </a>`).join('');
+}
+async function refreshBadges() {
+  try {
+    if (['Customer care', 'Technical staff'].includes(me.role)) badges.drafts = (await rpc('cskh_ds_ban_nhap', { p_trang_thai: 'Awaiting staff intake' })).length;
+    const q = { 'Customer care': 'Pending review,Awaiting verification', 'Warehouse staff': 'Awaiting returned goods', 'Accountant': 'Awaiting refund' }[me.role];
+    badges.home = q ? (await rpc('rma_ds_yeu_cau', { p_loai: null, p_trang_thai: q, p_tu: null, p_den: null, p_tim: null })).length : 0;
+    renderNav();
+  } catch (e) {}
+}
+function route() {
+  let v = location.hash.slice(1).split('?')[0] || 'home';
+  if (!VIEWS[v] || !VIEWS[v].roles.includes(me.role)) v = 'home';
+  currentView = v;
+  $('pageTitle').textContent = VIEWS[v].title;
+  $('sidebar').classList.add('-translate-x-full');
+  renderNav();
+  $('content').innerHTML = `<div class="text-sm text-slate-400 p-6">Đang tải…</div>`;
+  const fn = { home: viewHome, drafts: viewDrafts, requests: viewRequests, orders: viewOrders, reports: viewReports, logs: viewLogs, staff: viewStaff, policy: viewPolicy }[v];
+  fn().catch(e => { $('content').innerHTML = note(esc(e.message), 'rose'); });
+  refreshBadges();
+}
+function go(v) { if (location.hash.slice(1) === v) route(); else location.hash = v; }
+
+// =====================================================================================
+// 3. REALTIME (Supabase postgres_changes) — mọi thao tác đều ghi action_log nên chỉ cần nghe 1 bảng
+// =====================================================================================
+function setLive(status) {
+  liveOk = status === 'SUBSCRIBED';
+  const el = $('liveState'); if (!el) return;
+  el.innerHTML = liveOk
+    ? `<span class="size-2 rounded-full bg-emerald-500 pulse-dot"></span> Trực tuyến (Realtime)`
+    : status === 'CONNECTING' ? `<span class="size-2 rounded-full bg-amber-400"></span> Đang kết nối…`
+    : `<span class="size-2 rounded-full bg-rose-500"></span> Mất Realtime · tự làm mới 15 giây`;
+}
+function startLive() {
+  if (liveChannel) sb.removeChannel(liveChannel);
+  liveChannel = sb.channel('rma-live')
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'action_log' }, p => onLive(p.new))
+    .subscribe(status => setLive(status));
+  if (pollTimer) clearInterval(pollTimer);
+  pollTimer = setInterval(() => { if (!liveOk && !document.hidden) refreshSoon(); }, 15000);
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && me) refreshSoon(); });
+const refreshSoon = debounce(async () => {
+  if (!me) return;
+  refreshBadges();
+  const r = { home: refreshHome, drafts: loadDrafts, requests: loadRequests, reports: loadReports, logs: loadLogs }[currentView];
+  if (r) { try { await r(); } catch (e) {} }
+}, 700);
+function onLive(row) {
+  if (!me || !row) return;
+  const mine = row.actor_id === me.staff_id;
+  if (!mine) {
+    const code = row.request_id || row.draft_id || row.order_id || '';
+    const isDraft = row.draft_id && !row.request_id && row.to_status === 'Awaiting staff intake';
+    if (isDraft && ['Customer care', 'Technical staff'].includes(me.role)) {
+      toast(`<div class="font-semibold">Khách vừa gửi bản nháp ${esc(row.draft_id)}</div><div class="text-slate-500 text-xs">${esc(row.detail || '')}</div>
+        <button data-act="open-dr" data-id="${esc(row.draft_id)}" class="mt-1 text-blue-700 font-medium text-xs">Mở để tiếp nhận →</button>`, 'live', 9000);
+    } else if (!isDraft) {
+      toast(`<div><b>${esc(code)}</b> · ${esc(row.action)}${row.to_status ? ` → <b>${esc(vn('status', row.to_status))}</b>` : ''}</div>`, 'live');
+    }
+    if (drawerState && drawerState.data && ((row.request_id && row.request_id === drawerState.id) || (row.draft_id && row.draft_id === drawerState.id && !row.request_id))) {
+      const b = $('drawerBanner');
+      if (b) b.innerHTML = note(`Hồ sơ vừa được cập nhật bởi người khác (${esc(row.action)}). <button data-act="reload-drawer" class="font-semibold underline">Tải lại</button>`, 'blue');
+    }
+  }
+  refreshSoon();
+}
+
+// =====================================================================================
+// 4. VIỆC CẦN LÀM (theo vai trò)
+// =====================================================================================
+function rqRow(r, extra = '') {
+  return `<button data-act="open-rq" data-id="${esc(r.request_id)}" class="w-full text-left px-5 py-3 hover:bg-slate-50 flex items-center gap-3 border-b border-slate-100 last:border-0">
+    <div class="min-w-0 flex-1"><div class="flex items-center gap-2 flex-wrap"><span class="font-semibold">${esc(r.request_id)}</span>${typeTag(r.request_type)}${badge(r.status)}</div>
+      <div class="text-xs text-slate-500 mt-0.5 truncate">Đơn ${esc(r.order_id)} · khách ${esc(r.customer_id)} · ${esc(vn('reason', r.reason_code))} · ${fmt(r.created_at)}${extra}</div></div>
+    <span class="text-slate-300">›</span></button>`;
+}
+function queue(title, sub, items, renderItem, emptyText, tone = 'blue') {
+  return `<div class="card overflow-hidden"><div class="card-h"><span class="size-2 rounded-full bg-${tone}-500"></span>${esc(title)}
+      <span class="ml-auto tag bg-slate-100 text-slate-700 ring-slate-200">${items.length}</span></div>
+    ${sub ? `<div class="px-5 pt-2 text-xs text-slate-500">${sub}</div>` : ''}
+    <div class="max-h-[420px] overflow-y-auto">${items.length ? items.map(renderItem).join('') : empty(emptyText)}</div></div>`;
+}
+async function viewHome() { await refreshHome(); }
+async function refreshHome() {
+  const role = me.role, c = $('content');
+  const greet = `<div class="mb-5"><div class="text-2xl font-bold">Xin chào, ${esc(me.full_name)}</div><div class="text-sm text-slate-500">Vai trò ${esc(vn('role', role))} · các danh sách tự cập nhật khi có thay đổi</div></div>`;
+  if (role === 'Customer care') {
+    const [drafts, rs] = await Promise.all([
+      rpc('cskh_ds_ban_nhap', { p_trang_thai: 'Awaiting staff intake' }),
+      rpc('rma_ds_yeu_cau', { p_loai: null, p_trang_thai: 'Pending review,Awaiting returned goods,Awaiting verification,Refunded,Ready to close', p_tu: null, p_den: null, p_tim: null })]);
+    c.innerHTML = greet + `<div class="grid xl:grid-cols-2 gap-5">
+      ${queue('Bản nháp khách gửi qua chatbot', 'FR-42 · xác minh đơn thật rồi tạo yêu cầu trả hàng', drafts, d => `
+        <button data-act="open-dr" data-id="${esc(d.draft_id)}" class="w-full text-left px-5 py-3 hover:bg-slate-50 flex items-center gap-3 border-b border-slate-100 last:border-0">
+          <div class="min-w-0 flex-1"><div class="flex items-center gap-2"><span class="font-semibold">${esc(d.draft_id)}</span>${badge(d.status)}
+            ${d.checklist_complete ? '<span class="tag bg-emerald-50 text-emerald-700 ring-emerald-200">Đủ ảnh</span>' : '<span class="tag bg-amber-50 text-amber-700 ring-amber-200">Thiếu ảnh</span>'}</div>
+          <div class="text-xs text-slate-500 truncate">Khai đơn ${esc(d.stated_order_code)}${d.don_ton_tai ? '' : ' (không thấy trong hệ thống)'} · ${esc(vn('reason', d.reason_code))} · ${d.so_anh} ảnh · ${fmt(d.created_at)}</div></div><span class="text-slate-300">›</span></button>`,
+        'Chưa có bản nháp mới', 'amber')}
+      ${queue('Chờ duyệt', 'UC13 · kiểm tra điều kiện, xem cảnh báo rủi ro, duyệt hoặc từ chối', rs.filter(r => r.status === 'Pending review'), r => rqRow(r), 'Không có yêu cầu chờ duyệt', 'amber')}
+      ${queue('Chờ xác minh (kho báo bất thường)', 'UC17 · ghi kết luận có căn cứ', rs.filter(r => r.status === 'Awaiting verification'), r => rqRow(r), 'Không có hồ sơ cần xác minh', 'orange')}
+      ${queue('Cần ghi vận đơn hoàn', 'UC14 · hồ sơ đã duyệt, chưa có mã vận đơn', rs.filter(r => r.status === 'Awaiting returned goods' && !r.waybill_no), r => rqRow(r), 'Mọi hồ sơ đã có vận đơn', 'sky')}
+      ${queue('Cần đóng hồ sơ', 'UC21 · đã hoàn tiền hoặc sẵn sàng đóng', rs.filter(r => ['Refunded', 'Ready to close'].includes(r.status)), r => rqRow(r), 'Không có hồ sơ cần đóng', 'emerald')}
+    </div>`;
+  } else if (role === 'Warehouse staff') {
+    const rs = await rpc('rma_ds_yeu_cau', { p_loai: 'Return', p_trang_thai: 'Awaiting returned goods,Awaiting verification', p_tu: null, p_den: null, p_tim: null });
+    c.innerHTML = greet + `<div class="grid xl:grid-cols-2 gap-5">
+      ${queue('Chờ nhận & kiểm định hàng hoàn', 'P4 · ghi số thực nhận (được nhập 0), kết quả, hướng xử lý → chốt', rs.filter(r => r.status === 'Awaiting returned goods'),
+        r => rqRow(r, `${r.waybill_no ? ' · VĐ ' + esc(r.waybill_no) : ' · chưa có vận đơn'}${r.kiem_dinh ? ' · ' + esc(r.kiem_dinh) : ''}`), 'Không có hàng chờ nhận', 'sky')}
+      ${queue('Đang chờ CSKH xác minh', 'Đã báo bất thường; chờ kết luận (FR-31) mới chốt được', rs.filter(r => r.status === 'Awaiting verification'), r => rqRow(r), 'Không có hồ sơ', 'orange')}
+    </div>`;
+  } else if (role === 'Accountant') {
+    const rs = await rpc('rma_ds_yeu_cau', { p_loai: null, p_trang_thai: 'Awaiting refund', p_tu: null, p_den: null, p_tim: null });
+    c.innerHTML = greet + `<div class="grid xl:grid-cols-2 gap-5">
+      ${queue('Cần lập phiếu hoàn', 'P5 · xác minh thanh toán, kiểm hạn mức FR-34, lập phiếu (tối đa 1 phiếu/yêu cầu)', rs.filter(r => !r.phieu_hoan), r => rqRow(r), 'Không có hồ sơ chờ lập phiếu', 'violet')}
+      ${queue('Phiếu chờ xác nhận chuyển tiền', 'FR-36 · chuyển tiền ngoài hệ thống, nhập số chứng từ để xác nhận', rs.filter(r => r.phieu_hoan === 'Pending confirmation'), r => rqRow(r, ` · ${money(r.so_tien_hoan)}`), 'Không có phiếu chờ xác nhận', 'emerald')}
+    </div>`;
+  } else {
+    const s = await rpc('rma_thong_ke', { p_tu: null, p_den: null });
+    c.innerHTML = greet + kpis(s) + `<div class="grid md:grid-cols-3 gap-4 mt-5">
+      ${[['staff', 'Quản lý tài khoản', 'Tạo, khóa, đổi vai trò, đặt lại mật khẩu (UC27)'], ['policy', 'Chính sách đổi trả', 'Thời hạn R, ngưỡng rủi ro FR-41 (UC27)'], ['reports', 'Báo cáo', 'Thống kê FR-39, xuất CSV FR-40'], ['logs', 'Lịch sử thao tác', 'Nhật ký tự động, không sửa được (FR-38)'], ['requests', 'Tất cả yêu cầu', 'Xem chi tiết từng hồ sơ (chỉ đọc)'], ['orders', 'Đơn hàng & nhập CSV', 'Tra cứu đơn, nhập đơn gốc (FR-03)']]
+        .map(([v, t, d]) => `<button data-act="go" data-view="${v}" class="card p-5 text-left hover:ring-blue-300"><div class="font-semibold">${t}</div><div class="text-sm text-slate-500 mt-1">${d}</div></button>`).join('')}
+    </div>`;
+  }
+}
+function kpis(s) {
+  const rate = s.tong_don ? (100 * s.don_co_tra / s.tong_don).toFixed(1) : '0';
+  const k = [['Tổng yêu cầu', num(s.tong_yeu_cau), ''], ['Chờ duyệt', num(s.cho_duyet), 'text-amber-700'], ['Chờ hoàn tiền', num(s.cho_hoan), 'text-violet-700'],
+             ['Giá trị đã hoàn', money(s.gia_tri_da_hoan), 'text-emerald-700'], ['Tỷ lệ đơn có trả', rate + '%', ''], ['Xử lý TB (ngày)', s.so_ngay_xu_ly_tb ?? '—', '']];
+  return `<div class="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">${k.map(([a, b, cl]) => `<div class="card p-4"><div class="text-xs text-slate-500">${a}</div><div class="text-xl font-bold mt-1 ${cl}">${b}</div></div>`).join('')}</div>`;
+}
+
+// =====================================================================================
+// 5. BẢN NHÁP CHATBOT (FR-42 · P8 → P1)
+// =====================================================================================
+let draftTab = 'Awaiting staff intake';
+async function viewDrafts() {
+  $('content').innerHTML = `<div class="card overflow-hidden">
+    <div class="px-5 py-3 border-b border-slate-100 flex flex-wrap items-center gap-2">
+      ${[['Awaiting staff intake', 'Chờ tiếp nhận'], ['Accepted', 'Đã tiếp nhận'], ['', 'Tất cả']].map(([k, t]) =>
+        `<button data-act="draft-tab" data-k="${k}" class="btn ${draftTab === k ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'} py-1.5">${t}</button>`).join('')}
+      <span class="ml-auto text-xs text-slate-500">Chatbot không kiểm tra khách hay đơn hàng — CSKH xác minh khi tiếp nhận</span>
+    </div><div id="draftTable" class="overflow-x-auto"></div></div>`;
+  await loadDrafts();
+}
+async function loadDrafts() {
+  const rows = await rpc('cskh_ds_ban_nhap', { p_trang_thai: draftTab || null });
+  const t = $('draftTable'); if (!t) return;
+  t.innerHTML = rows.length ? `<table class="tbl"><thead><tr><th>Mã nháp</th><th>Gửi lúc</th><th>Mã đơn khách khai</th><th>Liên hệ</th><th>Lý do</th><th>Chi tiết</th><th>Ảnh</th><th>Trạng thái</th><th>Yêu cầu</th></tr></thead><tbody>
+    ${rows.map(d => `<tr data-act="open-dr" data-id="${esc(d.draft_id)}" class="cursor-pointer hover:bg-slate-50">
+      <td class="font-semibold">${esc(d.draft_id)}</td><td class="whitespace-nowrap">${fmt(d.created_at)}</td>
+      <td>${esc(d.stated_order_code)} ${d.don_ton_tai ? '<span class="text-emerald-600" title="Có đơn này trong hệ thống">●</span>' : '<span class="text-rose-500" title="Không tìm thấy đơn này">●</span>'}</td>
+      <td>${esc(d.stated_contact)}</td><td>${esc(vn('reason', d.reason_code))}</td><td class="max-w-xs text-slate-600">${esc(d.stated_details)}</td>
+      <td>${d.so_anh} ${d.checklist_complete ? '<span class="tag bg-emerald-50 text-emerald-700 ring-emerald-200">đủ</span>' : '<span class="tag bg-amber-50 text-amber-700 ring-amber-200">thiếu</span>'}</td>
+      <td>${badge(d.status)}</td><td>${d.request_id ? esc(d.request_id) : '—'}</td></tr>`).join('')}</tbody></table>` : empty('Không có bản nháp');
+}
+
+// =====================================================================================
+// 6. DANH SÁCH YÊU CẦU (FR-12, FR-13) + XUẤT CSV (FR-40)
+// =====================================================================================
+const reqF = { loai: '', tt: '', tu: '', den: '', tim: '' };
+let reqRows = [];
+async function viewRequests() {
+  $('content').innerHTML = `<div class="card">
+    <div class="p-4 grid sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end border-b border-slate-100">
+      <div><label class="lbl">Loại</label><select id="f-loai" class="inp"><option value="">Tất cả</option>${opts('type', ['Return', 'Cancellation'], reqF.loai)}</select></div>
+      <div><label class="lbl">Trạng thái</label><select id="f-tt" class="inp"><option value="">Tất cả</option>${opts('status', STATUSES, reqF.tt)}</select></div>
+      <div><label class="lbl">Tạo từ ngày</label><input id="f-tu" type="date" value="${reqF.tu}" class="inp"></div>
+      <div><label class="lbl">Đến ngày</label><input id="f-den" type="date" value="${reqF.den}" class="inp"></div>
+      <div><label class="lbl">Tìm mã yêu cầu / đơn / khách</label><input id="f-tim" value="${esc(reqF.tim)}" placeholder="RQ-0001, a1001…" class="inp"></div>
+      <div class="flex gap-2"><button data-act="req-filter" class="btn-p flex-1">Lọc</button><button data-act="req-export" class="btn-o" title="FR-40: xuất đúng bộ lọc đang chọn">CSV</button></div>
+    </div>
+    <div id="reqCount" class="px-5 py-2 text-xs text-slate-500"></div>
+    <div id="reqTable" class="overflow-x-auto"></div></div>`;
+  $('f-tim').addEventListener('keydown', e => { if (e.key === 'Enter') ACT['req-filter'](); });
+  await loadRequests();
+}
+async function loadRequests() {
+  reqRows = await rpc('rma_ds_yeu_cau', { p_loai: reqF.loai || null, p_trang_thai: reqF.tt || null, p_tu: reqF.tu || null, p_den: reqF.den || null, p_tim: reqF.tim || null });
+  const t = $('reqTable'); if (!t) return;
+  $('reqCount').textContent = `${reqRows.length} yêu cầu · đếm theo mã yêu cầu (FR-39)`;
+  const money_ = me.role !== 'Warehouse staff';
+  t.innerHTML = reqRows.length ? `<table class="tbl"><thead><tr><th>Mã</th><th>Loại</th><th>Đơn</th><th>Khách</th><th>Lý do</th><th>Trạng thái</th><th class="text-right">SL trả</th><th>Kiểm định</th>${money_ ? '<th>Phiếu hoàn</th>' : ''}<th>Ngày tạo</th><th>Người tạo</th></tr></thead><tbody>
+    ${reqRows.map(r => `<tr data-act="open-rq" data-id="${esc(r.request_id)}" class="cursor-pointer hover:bg-slate-50">
+      <td class="font-semibold">${esc(r.request_id)}${r.draft_id ? `<div class="text-[11px] text-slate-400">${esc(r.draft_id)}</div>` : ''}</td><td>${typeTag(r.request_type)}</td><td>${esc(r.order_id)}</td><td>${esc(r.customer_id)}</td>
+      <td>${esc(vn('reason', r.reason_code))}</td><td>${badge(r.status)}${r.ngoai_le_mo ? ` <span class="tag bg-orange-100 text-orange-800 ring-orange-300">${r.ngoai_le_mo} bất thường</span>` : ''}</td>
+      <td class="text-right">${r.tong_sl || '—'}</td><td>${esc(r.kiem_dinh || '—')}</td>
+      ${money_ ? `<td>${r.phieu_hoan ? badge(r.phieu_hoan) + `<div class="text-xs text-slate-500">${money(r.so_tien_hoan)}</div>` : '—'}</td>` : ''}
+      <td class="whitespace-nowrap">${fmt(r.created_at)}</td><td>${esc(r.created_by_name)}</td></tr>`).join('')}</tbody></table>` : empty('Không có yêu cầu nào khớp bộ lọc');
+}
+
+// =====================================================================================
+// 7. CHI TIẾT YÊU CẦU (drawer) — FR-14, FR-15, FR-38 + panel hành động theo vai trò
+// =====================================================================================
+function openDrawer(html) {
+  $('drawerPanel').innerHTML = html; $('drawer').classList.remove('hidden'); document.body.style.overflow = 'hidden';
+}
+function closeDrawer() { $('drawer').classList.add('hidden'); document.body.style.overflow = ''; drawerState = null; }
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && drawerState) closeDrawer(); });
+const drawerHead = (code, sub, right) => `<div class="sticky top-0 z-10 bg-white border-b border-slate-200 px-6 py-4 flex items-start gap-4">
+  <div class="min-w-0 flex-1">${sub}<div class="flex items-center gap-3 flex-wrap"><h2 class="text-2xl font-bold tracking-wide">${esc(code)}</h2>${right}</div></div>
+  <button data-act="close-drawer" class="p-2 rounded-lg hover:bg-slate-100" title="Đóng (Esc)">${ico('x')}</button></div><div id="drawerBanner" class="px-6 pt-4 empty:hidden"></div>`;
+
+async function openRequest(id) {
+  drawerState = { type: 'rq', id };
+  openDrawer(drawerHead(id, '', '') + `<div class="p-6 text-sm text-slate-400">Đang tải…</div>`);
+  await renderRequest();
+}
+async function renderRequest() {
+  const id = drawerState.id;
+  let d = await rpc('rma_chi_tiet', { p_request_id: id });
+  const r = d.yeu_cau;
+  if (me.role === 'Customer care' && r.request_type === 'Return' && r.status === 'Pending review' && !d.rui_ro && !drawerState.riskTried) {
+    drawerState.riskTried = true;   // UC13 «include» UC25: đánh giá rủi ro khi mở hồ sơ để xem xét
+    try { await rpc('cskh_danh_gia_rui_ro', { p_request_id: id }); d = await rpc('rma_chi_tiet', { p_request_id: id }); } catch (e) {}
+  }
+  if (!drawerState || drawerState.id !== id) return;
+  drawerState.data = d;
+  const scroll = $('drawerPanel').scrollTop;
+  $('drawerPanel').innerHTML = htmlRequest(d);
+  $('drawerPanel').scrollTop = scroll;
+  hydratePhotos($('drawerPanel'));
+  updateFinalizeBtn();
+}
+function flowHtml(d) {
+  const r = d.yeu_cau, st = r.status;
+  if (['Withdrawn', 'Rejected'].includes(st)) return note(`Hồ sơ đã kết thúc: ${badge(st)} <span class="ml-1">${esc(r.decision_note || '')}</span>`, st === 'Rejected' ? 'rose' : 'slate');
+  let flow = r.request_type === 'Return' ? ['Pending review', 'Awaiting returned goods', 'Awaiting refund', 'Refunded', 'Completed']
+    : (st === 'Ready to close' || (st === 'Completed' && !d.phieu_hoan && me.role !== 'Warehouse staff')) ? ['Pending review', 'Ready to close', 'Completed'] : ['Pending review', 'Awaiting refund', 'Refunded', 'Completed'];
+  let idx = st === 'Awaiting verification' ? 1 : flow.indexOf(st);
+  if (st === 'Completed') idx = flow.length;
+  return `<div class="flex items-center gap-1 overflow-x-auto">${flow.map((s, i) => {
+    const done = i < idx, on = i === idx, warn = on && st === 'Awaiting verification';
+    const label = warn ? 'Chờ xác minh' : vn('status', s);
+    return `<div class="flex items-center gap-1 ${i ? 'flex-1' : ''}">${i ? `<div class="h-0.5 flex-1 min-w-4 ${done || on ? 'bg-emerald-400' : 'bg-slate-200'}"></div>` : ''}
+      <div class="flex items-center gap-2 rounded-full px-3 py-1.5 text-xs font-medium whitespace-nowrap ${done ? 'bg-emerald-50 text-emerald-800' : warn ? 'bg-orange-500 text-white' : on ? 'bg-blue-700 text-white' : 'bg-slate-100 text-slate-500'}">
+        ${done ? ico('check', 'size-3.5') : `<span>${i + 1}</span>`} ${esc(label)}</div></div>`;
+  }).join('')}</div>`;
+}
+function checksHtml(list, compact) {
+  return `<ul class="space-y-2">${(list || []).map(c => `<li class="flex gap-2 text-sm">
+    <span class="mt-0.5 size-5 shrink-0 rounded-full grid place-items-center text-white text-xs ${c.ok ? 'bg-emerald-500' : c.chan_tao ? 'bg-rose-500' : 'bg-amber-500'}">${c.ok ? '✓' : '!'}</span>
+    <div><div class="font-medium">${esc(c.fr)} · ${esc(c.ten)}</div><div class="text-slate-500 text-xs">${esc(c.chi_tiet)}${!c.ok ? (c.chan_tao ? ' — chặn tạo' : ' — chặn duyệt') : ''}</div></div></li>`).join('')}</ul>`;
+}
+function photosHtml(list, emptyText = 'Chưa có ảnh') {
+  if (!list || !list.length) return `<div class="text-sm text-slate-400">${emptyText}</div>`;
+  return `<div class="grid grid-cols-3 sm:grid-cols-4 gap-2">${list.map(p => `<a data-photo="${esc(p.file_path)}" target="_blank" rel="noopener" class="group block">
+    <div class="aspect-square rounded-lg bg-slate-100 ring-1 ring-slate-200 overflow-hidden grid place-items-center text-slate-300">${ico('photo', 'size-6')}<img alt="" class="size-full object-cover hidden" onload="this.classList.remove('hidden');this.previousElementSibling.remove()"></div>
+    <div class="text-[10px] text-slate-500 mt-0.5 truncate">${esc(vn('stage', p.stage) || '')}${p.by ? ' · ' + esc(p.by) : ''}</div></a>`).join('')}</div>`;
+}
+function historyHtml(list) {
+  return `<ol class="relative border-l-2 border-slate-200 ml-2 space-y-3">${(list || []).slice().reverse().map((l, i) => `<li class="ml-4">
+    <span class="absolute -left-[7px] mt-1.5 size-3 rounded-full ${i === 0 ? 'bg-blue-600' : 'bg-slate-300'}"></span>
+    <div class="text-sm font-medium">${esc(l.action)}</div>
+    <div class="text-xs text-slate-500">${fmt(l.acted_at)} · ${esc(l.actor)}${l.to_status ? ` · ${l.from_status ? esc(vn('status', l.from_status)) + ' → ' : ''}<b>${esc(vn('status', l.to_status))}</b>` : ''}</div>
+    ${l.detail ? `<div class="text-xs text-slate-600 mt-0.5">${esc(l.detail)}</div>` : ''}</li>`).join('')}</ol>
+    <div class="text-[11px] text-slate-400 mt-3">Lịch sử chỉ ghi thêm, không có nút sửa (FR-38).</div>`;
+}
+const section = (title, body, extra = '') => `<div class="card"><div class="card-h text-sm">${title}${extra}</div><div class="p-5">${body}</div></div>`;
+
+function htmlRequest(d) {
+  const r = d.yeu_cau, o = d.don, isRet = r.request_type === 'Return';
+  const head = drawerHead(r.request_id, `<div class="text-xs text-slate-500 mb-0.5">${esc(vn('type', r.request_type))} · đơn ${esc(o.order_id)} (${esc(o.source)}) · khách ${esc(o.customer_id)}</div>`,
+    `${typeTag(r.request_type)} ${badge(r.status)}`);
+  const meta = `<div class="text-sm text-slate-600 flex flex-wrap gap-x-6 gap-y-1">
+    <span>Lý do: <b>${esc(vn('reason', r.reason_code))}</b></span><span>Tạo: ${esc(r.created_by_name)} · ${fmt(r.created_at)}</span>
+    ${r.decided_at ? `<span>Quyết định: ${esc(r.decided_by_name)} · ${fmt(r.decided_at)}</span>` : ''}${r.closed_at ? `<span>Đóng: ${fmt(r.closed_at)}</span>` : ''}
+    <span>Chính sách v${esc(r.policy_version)}</span></div>
+    ${r.reason_note ? `<div class="text-sm text-slate-600 mt-1">Ghi chú tiếp nhận: ${esc(r.reason_note)}</div>` : ''}
+    ${r.decision_note && !['Rejected', 'Withdrawn'].includes(r.status) ? `<div class="text-sm text-slate-600 mt-1">Ghi chú quyết định: ${esc(r.decision_note)}</div>` : ''}`;
+
+  const lines = isRet ? `<table class="tbl"><thead><tr><th>#</th><th>Sản phẩm</th><th class="text-right">Đã mua</th><th class="text-right">Đơn giá</th><th class="text-right">Yêu cầu</th><th class="text-right" title="FR-18">Còn được trả*</th><th class="text-right">Thực nhận</th><th>Kết quả</th><th>Hướng xử lý</th><th class="text-right">Chấp nhận</th></tr></thead><tbody>
+      ${d.dong.map(l => `<tr><td>${l.line_no}</td><td><div class="font-medium">${esc(l.product_name || l.product_id)}</div><div class="text-xs text-slate-500">${esc(l.product_id)}${l.variant ? ' · ' + esc(l.variant) : ''}${l.historical_returned_qty ? ` · đã trả trước ${l.historical_returned_qty}` : ''}</div>${l.note ? `<div class="text-xs text-slate-500 italic">${esc(l.note)}</div>` : ''}</td>
+        <td class="text-right">${l.quantity}</td><td class="text-right whitespace-nowrap">${money(l.selling_price)}</td><td class="text-right font-semibold">${l.requested_qty}</td>
+        <td class="text-right">${l.con_duoc_tra}</td><td class="text-right">${l.received_qty ?? '—'}</td><td>${l.result ? esc(vn('result', l.result)) : '—'}</td>
+        <td>${l.disposition ? esc(vn('disp', l.disposition)) : '—'}</td><td class="text-right font-semibold">${l.accepted_qty ?? '—'}</td></tr>`).join('')}</tbody></table>
+      <div class="px-3 pt-2 text-[11px] text-slate-400">*Còn được trả = đã mua − đã trả (lịch sử + đã chấp nhận) − đang giữ ở yêu cầu khác.</div>`
+    : `<table class="tbl"><thead><tr><th>#</th><th>Sản phẩm</th><th class="text-right">SL</th><th class="text-right">Đơn giá</th><th class="text-right">Thành tiền</th></tr></thead><tbody>
+      ${d.dong_don.map(l => `<tr><td>${l.line_no}</td><td>${esc(l.product_name || l.product_id)} <span class="text-xs text-slate-500">${esc(l.variant || '')}</span></td><td class="text-right">${l.quantity}</td><td class="text-right">${money(l.selling_price)}</td><td class="text-right">${money(l.quantity * l.selling_price)}</td></tr>`).join('')}
+      </tbody></table><div class="px-3 pt-2 text-xs text-slate-500">Hủy cả đơn — không có dòng trả riêng.</div>`;
+
+  const gn = d.giao_nhan, tt = d.thanh_toan;
+  const facts = `<div class="grid sm:grid-cols-2 gap-3 text-sm">
+    <div class="rounded-xl ring-1 ring-slate-200 p-3"><div class="text-xs text-slate-500">Giao nhận đã xác minh (UC05)</div>
+      ${gn ? `<div class="font-medium">${esc(vn('handover', gn.handover_status))}${gn.received_date ? ' · khách nhận ' + fmtD(gn.received_date) : ''}</div><div class="text-xs text-slate-500">${esc(gn.verified_by_name)} · ${fmt(gn.verified_at)}</div>` : '<div class="text-amber-700">Chưa xác minh</div>'}</div>
+    ${me.role === 'Warehouse staff' ? '' : `<div class="rounded-xl ring-1 ring-slate-200 p-3"><div class="text-xs text-slate-500">Thanh toán đã xác minh (UC06)</div>
+      ${tt ? `<div class="font-medium">Đã thu ${money(tt.collected_amount)} · ${esc(vn('pay', tt.payment_method))}</div><div class="text-xs text-slate-500">${esc(tt.verified_by_name)} · ${fmt(tt.verified_at)}</div>` : '<div class="text-amber-700">Chưa xác minh — không coi là 0</div>'}</div>`}
+  </div>`;
+
+  const vd = d.van_don, kd = d.kiem_dinh;
+  const ship = isRet ? `<div class="space-y-2 text-sm">
+    <div>Vận đơn hoàn (FR-26): ${vd ? `<b>${esc(vd.carrier_name)}</b> · ${esc(vd.waybill_no)} <span class="text-xs text-slate-500">(${esc(vd.recorded_by_name)}, ${fmt(vd.recorded_at)})</span>` : '<span class="text-slate-400">chưa ghi</span>'}</div>
+    <div>Nhận kiện (UC15): ${kd ? `${esc(kd.received_by_name)} · ${fmt(kd.received_at)}` : '<span class="text-slate-400">chưa nhận</span>'}</div>
+    <div>Chốt kiểm định (FR-32): ${kd && kd.finalized_at ? `<b>${esc(kd.finalized_by_name)}</b> · ${fmt(kd.finalized_at)} <span class="tag bg-slate-100 ring-slate-200">đã khóa</span>` : '<span class="text-slate-400">chưa chốt</span>'}</div>
+    ${d.ngoai_le.length ? `<div class="pt-2 space-y-2">${d.ngoai_le.map(e => `<div class="rounded-xl ring-1 ${e.concluded_at ? 'ring-slate-200' : 'ring-orange-300 bg-orange-50'} p-3">
+      <div class="font-medium">${esc(vn('exc', e.exception_type))} · ${e.line_no ? 'dòng ' + e.line_no : 'cả kiện'} <span class="text-xs text-slate-500">(${esc(e.raised_by_name)}, ${fmt(e.raised_at)})</span></div>
+      <div class="text-slate-600">${esc(e.description)}</div>
+      ${e.concluded_at ? `<div class="mt-1 text-emerald-800 text-xs">Kết luận (${esc(e.concluded_by_name)}, ${fmt(e.concluded_at)}): ${esc(e.conclusion)}</div>` : '<div class="mt-1 text-orange-700 text-xs font-medium">Chưa có kết luận — đang chặn hoàn tiền</div>'}</div>`).join('')}</div>` : ''}
+  </div>` : '';
+
+  const v = d.phieu_hoan, hm = d.han_muc;
+  const refund = me.role === 'Warehouse staff' ? '' : `<div class="space-y-3 text-sm">
+    ${hm ? hmHtml(hm) : '<div class="text-slate-400">Hạn mức hoàn được tính khi hồ sơ tới bước Chờ hoàn tiền.</div>'}
+    ${v ? `<div class="rounded-xl ring-1 ring-slate-200 p-3"><div class="flex items-center gap-2"><b>Phiếu hoàn ${money(v.refund_amount)}</b> ${badge(v.status)}</div>
+      <div class="text-xs text-slate-500">Căn cứ: ${esc(v.basis_note)}</div>
+      <div class="text-xs text-slate-500">Lập: ${esc(v.prepared_by_name)} · ${fmt(v.prepared_at)}${v.confirmed_at ? ` · Xác nhận: ${esc(v.confirmed_by_name)} · ${fmt(v.confirmed_at)} · chứng từ <b>${esc(v.external_ref)}</b>` : ''}</div></div>` : ''}
+  </div>`;
+
+  const risk = d.rui_ro;
+  const riskBox = isRet && ['Customer care', 'Technical staff'].includes(me.role) ? section('Cảnh báo rủi ro khách hàng (FR-41)', risk
+    ? `<div class="flex items-center gap-2 mb-2">${riskTag(risk.risk_level)}<span class="text-xs text-slate-500">${fmt(risk.assessed_at)}</span></div><div class="text-sm text-slate-600">${esc(risk.explanation)}</div>`
+    : '<div class="text-sm text-slate-400">Chưa đánh giá.</div>', me.role === 'Customer care' && !['Completed', 'Withdrawn', 'Rejected'].includes(r.status) ? `<button data-act="risk" class="ml-auto text-xs text-blue-700 font-medium">Đánh giá lại</button>` : '') : '';
+
+  const draft = d.ban_nhap ? section(`Bản nháp chatbot ${esc(d.ban_nhap.draft_id)}`, `<div class="text-sm space-y-1"><div>Khách khai đơn <b>${esc(d.ban_nhap.stated_order_code)}</b> · liên hệ <b>${esc(d.ban_nhap.stated_contact)}</b></div>
+    <div class="text-slate-600">${esc(d.ban_nhap.stated_details)}</div><div class="text-xs text-slate-500">Gửi ${fmt(d.ban_nhap.created_at)} · tiếp nhận ${fmt(d.ban_nhap.accepted_at)}</div></div>`) : '';
+
+  return head + `<div class="p-6 space-y-5">
+    ${meta}
+    ${flowHtml(d)}
+    <div class="card ring-2 ring-blue-200"><div class="card-h text-sm text-blue-800">${ico('bolt', 'size-4')} Việc của bạn · ${esc(vn('role', me.role))}</div><div class="p-5">${actionPanel(d)}</div></div>
+    <div class="grid xl:grid-cols-[minmax(0,1.6fr)_minmax(330px,1fr)] gap-5 items-start">
+      <div class="space-y-5">
+        <div class="card overflow-hidden"><div class="card-h text-sm">Dòng hàng</div><div class="overflow-x-auto pb-3">${lines}</div></div>
+        ${section('Dữ kiện đơn hàng đã xác minh', facts)}
+        ${isRet ? section('Vận chuyển hoàn & kiểm định (P4)', ship) : ''}
+        ${me.role === 'Warehouse staff' ? '' : section('Hoàn tiền (P5)', refund)}
+      </div>
+      <div class="space-y-5">
+        ${section('Kiểm tra điều kiện (P2 · FR-17–22)', d.kiem_tra ? checksHtml(d.kiem_tra) + '<div class="text-[11px] text-slate-400 mt-3">Kết quả kiểm tra chưa phải quyết định duyệt.</div>'
+            : '<div class="text-sm text-slate-500">Điều kiện đã được kiểm tra lại lúc ra quyết định (xem Lịch sử thao tác).</div>')}
+        ${riskBox}
+        ${section(`Ảnh bằng chứng (FR-15) · ${d.anh.length}`, photosHtml(d.anh))}
+        ${draft}
+        ${section('Lịch sử thao tác (FR-38)', historyHtml(d.lich_su))}
+      </div>
+    </div></div>`;
+}
+function hmHtml(hm) {
+  return `<div class="rounded-xl bg-slate-50 ring-1 ring-slate-200 p-3">
+    <div class="text-xs text-slate-500 mb-2">FR-34 · Hạn mức = min(giá trị hàng được chấp nhận ; đã thu − đã hoàn − đang giữ cho phiếu khác)</div>
+    <div class="grid grid-cols-2 sm:grid-cols-3 gap-2 text-sm">
+      <div><div class="text-xs text-slate-500">Giá trị hàng chấp nhận</div><b>${money(hm.gia_tri_chap_nhan)}</b></div>
+      <div><div class="text-xs text-slate-500">Đã thu</div><b>${money(hm.da_thu)}</b> ${hm.phuong_thuc ? `<span class="text-xs text-slate-500">${esc(vn('pay', hm.phuong_thuc))}</span>` : ''}</div>
+      <div><div class="text-xs text-slate-500">Đã hoàn (phiếu khác)</div><b>${money(hm.da_hoan)}</b></div>
+      <div><div class="text-xs text-slate-500">Đang giữ (phiếu khác)</div><b>${money(hm.dang_giu)}</b></div>
+      <div><div class="text-xs text-slate-500">Còn được hoàn</div><b>${money(hm.con_duoc_hoan)}</b></div>
+      <div><div class="text-xs text-slate-500">Hạn mức</div><b class="text-emerald-700 text-base">${money(hm.han_muc)}</b></div>
+    </div>${hm.ly_do ? `<div class="mt-2 text-xs text-amber-700">${esc(hm.ly_do)}</div>` : ''}</div>`;
+}
+
+function actionPanel(d) {
+  const r = d.yeu_cau, st = r.status, isRet = r.request_type === 'Return', role = me.role, p = [];
+  if (role === 'Customer care') {
+    if (st === 'Pending review') p.push(panelReview(d));
+    if (st === 'Awaiting returned goods' && isRet && !d.kiem_dinh) p.push(panelWaybill(d));
+    if (st === 'Awaiting returned goods' && isRet && d.kiem_dinh) p.push(note('Kho đã nhận kiện và đang kiểm định.', 'sky'));
+    if (st === 'Awaiting verification') p.push(panelConclude(d));
+    if (['Refunded', 'Ready to close'].includes(st)) p.push(panelClose(d));
+    if (st === 'Awaiting refund') p.push(note('Đang chờ Kế toán lập và xác nhận phiếu hoàn.', 'violet'));
+    if (!['Completed', 'Withdrawn', 'Rejected'].includes(st)) p.push(panelPhotos());
+  } else if (role === 'Warehouse staff') {
+    if (st === 'Awaiting returned goods' && isRet) p.push(panelInspect(d));
+    else if (st === 'Awaiting verification') p.push(note('Hồ sơ đang Chờ xác minh. CSKH cần ghi kết luận có căn cứ (FR-31) trước khi Kho chốt kiểm định.', 'orange'));
+  } else if (role === 'Accountant') {
+    if (st === 'Awaiting refund') p.push(panelRefund(d));
+  }
+  if (!p.length) p.push(`<div class="text-sm text-slate-500">${role === 'Technical staff' ? 'Quản trị IT chỉ xem hồ sơ, không thao tác nghiệp vụ.' : 'Không có việc nào của vai trò này ở trạng thái hiện tại.'}</div>`);
+  return p.join('<div class="border-t border-slate-100 my-5"></div>');
+}
+function panelReview(d) {
+  const r = d.yeu_cau, ok = d.kiem_tra.every(c => c.ok), high = d.rui_ro && d.rui_ro.risk_level === 'High';
+  return `<div class="space-y-3">
+    <div class="font-semibold">Xem xét & quyết định (UC13)</div>
+    ${ok ? note('Đủ điều kiện để duyệt.', 'emerald') : note('<b>Chưa đủ điều kiện duyệt</b> (xem mục Kiểm tra điều kiện). Hãy bổ sung dữ kiện (VD: ghi ngày khách nhận ở trang Đơn hàng) hoặc từ chối có lý do.', 'amber')}
+    ${high ? note('Cảnh báo rủi ro <b>Cao</b> — chỉ là cảnh báo, bạn vẫn tự quyết định.', 'rose') : ''}
+    <div><label class="lbl">Ghi chú khi duyệt (không bắt buộc) · Lý do khi từ chối / rút (bắt buộc)</label><textarea id="a-note" rows="2" class="inp"></textarea></div>
+    <div class="flex flex-wrap gap-2">
+      <button data-act="approve" class="btn-g" ${ok ? '' : 'disabled title="Chưa đủ điều kiện"'}>${ico('check', 'size-4')} Duyệt ${r.request_type === 'Return' ? 'trả hàng (FR-24)' : 'hủy đơn (FR-23)'}</button>
+      <button data-act="reject" class="btn-r">Từ chối (FR-25)</button>
+      <button data-act="withdraw" class="btn-o">Rút yêu cầu theo đề nghị của khách (FR-16)</button>
+    </div></div>`;
+}
+function panelWaybill(d) {
+  const v = d.van_don || {};
+  return `<div class="space-y-3"><div class="font-semibold">Ghi vận đơn hoàn (UC14 · FR-26)</div>
+    <div class="grid sm:grid-cols-[1fr_1fr_auto] gap-3 items-end">
+      <div><label class="lbl">Hãng vận chuyển</label><input id="a-carrier" list="carriers" value="${esc(v.carrier_name || '')}" class="inp" placeholder="GHN, GHTK…">
+        <datalist id="carriers">${['GHN', 'GHTK', 'Viettel Post', 'J&T Express', 'VNPost', 'Ninja Van', 'Best Express'].map(c => `<option value="${c}">`).join('')}</datalist></div>
+      <div><label class="lbl">Mã vận đơn</label><input id="a-waybill" value="${esc(v.waybill_no || '')}" class="inp uppercase"></div>
+      <button data-act="save-waybill" class="btn-p">${v.waybill_no ? 'Cập nhật' : 'Lưu vận đơn'}</button>
+    </div></div>`;
+}
+function panelConclude(d) {
+  return `<div class="space-y-3"><div class="font-semibold">Kết luận xác minh ngoại lệ (UC17 · FR-31)</div>
+    <div class="text-sm text-slate-600">Liên hệ khách và hãng vận chuyển, đối chiếu ảnh bằng chứng và mã vận đơn. Không ai được sửa số thực nhận.</div>
+    <div><label class="lbl">Căn cứ & kết luận (bắt buộc, ≥ 10 ký tự)</label><textarea id="a-concl" rows="3" class="inp" placeholder="VD: Đã đối chiếu vận đơn GHN…, hãng xác nhận…"></textarea></div>
+    <div class="flex flex-wrap gap-4 text-sm">
+      <label class="flex items-center gap-2"><input type="radio" name="a-huong" value="continue" checked> Tiếp tục → trả về Chờ nhận hàng hoàn để Kho chốt</label>
+      <label class="flex items-center gap-2"><input type="radio" name="a-huong" value="reject"> Từ chối giải quyết → Đã từ chối</label></div>
+    <button data-act="conclude" class="btn-p">Ghi kết luận</button></div>`;
+}
+function panelClose(d) {
+  return `<div class="flex flex-wrap items-center gap-3"><div class="flex-1 text-sm"><div class="font-semibold">Đóng hồ sơ (UC21 · FR-37)</div>
+    <div class="text-slate-600">${d.yeu_cau.status === 'Refunded' ? 'Kế toán đã xác nhận hoàn tiền.' : 'Đơn đã hủy, không có khoản tiền cần hoàn.'} Mọi bước bắt buộc đã xong.</div></div>
+    <button data-act="close-case" class="btn-g">${ico('check', 'size-4')} Đóng hồ sơ → Hoàn tất</button></div>`;
+}
+function panelPhotos() {
+  return `<div class="flex flex-wrap items-end gap-3"><div class="flex-1 min-w-56"><label class="lbl">Đính thêm ảnh bằng chứng (FR-15 · JPG/PNG ≤ 5 MB, tối đa 6)</label>
+    <input id="a-photos" type="file" accept="image/jpeg,image/png" multiple class="inp p-1.5"></div><button data-act="add-photos" class="btn-o">Tải ảnh lên</button></div>`;
+}
+function panelInspect(d) {
+  const lines = d.dong, recorded = lines.every(l => l.received_qty != null), openExc = d.ngoai_le.filter(e => !e.concluded_at).length;
+  const sel = (map, keys, v, id) => `<select id="${id}" class="inp"><option value="">— chọn —</option>${opts(map, keys, v)}</select>`;
+  return `<div class="space-y-5">
+    <div class="space-y-3"><div class="font-semibold">Bước 1 · Ghi nhận từng dòng (FR-27 · FR-28 · FR-29)</div>
+      <div class="text-xs text-slate-500">Nhập số thực nhận đếm được (được phép nhập 0, hệ thống không tự chép số khách yêu cầu).</div>
+      <div class="overflow-x-auto"><table class="tbl"><thead><tr><th>#</th><th>Sản phẩm</th><th class="text-right">Yêu cầu</th><th>Thực nhận</th><th>Kết quả</th><th>Hướng xử lý</th><th>Ghi chú</th></tr></thead><tbody>
+      ${lines.map(l => `<tr><td>${l.line_no}</td><td class="min-w-40">${esc(l.product_name || l.product_id)} <span class="text-xs text-slate-500">${esc(l.variant || '')}</span></td><td class="text-right">${l.requested_qty}</td>
+        <td><input id="i-rcv-${l.line_no}" type="number" min="0" step="1" value="${l.received_qty ?? ''}" class="inp w-24"></td>
+        <td>${sel('result', Object.keys(L.result), l.result, 'i-res-' + l.line_no)}</td>
+        <td>${sel('disp', Object.keys(L.disp), l.disposition, 'i-dis-' + l.line_no)}</td>
+        <td><input id="i-note-${l.line_no}" value="${esc(l.note || '')}" maxlength="500" class="inp min-w-40"></td></tr>`).join('')}</tbody></table></div>
+      <div class="flex flex-wrap items-end gap-3"><div class="flex-1 min-w-56"><label class="lbl">Ảnh kiện hàng khi mở (tùy chọn)</label><input id="i-photos" type="file" accept="image/jpeg,image/png" multiple class="inp p-1.5"></div>
+        <button data-act="insp-save" class="btn-p">Lưu kết quả kiểm</button></div></div>
+
+    <div class="space-y-3 rounded-xl bg-orange-50/60 ring-1 ring-orange-200 p-4"><div class="font-semibold text-orange-900">Báo bất thường (FR-30) → hồ sơ sang Chờ xác minh, chặn hoàn tiền</div>
+      <div class="grid sm:grid-cols-[180px_160px_1fr_auto] gap-3 items-end">
+        <div><label class="lbl">Loại</label><select id="x-type" class="inp">${opts('exc', Object.keys(L.exc), 'Empty parcel')}</select></div>
+        <div><label class="lbl">Phạm vi</label><select id="x-line" class="inp"><option value="">Cả kiện</option>${lines.map(l => `<option value="${l.line_no}">Dòng ${l.line_no}</option>`).join('')}</select></div>
+        <div><label class="lbl">Mô tả</label><input id="x-desc" class="inp" placeholder="VD: Mở kiện không có sản phẩm bên trong"></div>
+        <button data-act="insp-exc" class="btn btn bg-orange-600 text-white hover:bg-orange-700">Báo bất thường</button></div></div>
+
+    <div class="space-y-3"><div class="font-semibold">Bước 2 · Chốt kiểm định (FR-32)</div>
+      ${!recorded ? note('Nút Chốt kiểm định chỉ bật khi đã lưu kết quả cho <b>mọi dòng</b>.', 'slate')
+        : openExc ? note('Còn bất thường chưa có kết luận của CSKH.', 'orange')
+        : `<div class="text-xs text-slate-500">Số chấp nhận ≤ số thực nhận đúng hàng và ≤ số khách yêu cầu. Tổng > 0 → Chờ hoàn tiền; = 0 → Hoàn tất. Chốt xong sẽ khóa sửa.</div>
+           <div class="flex flex-wrap gap-3">${lines.map(l => { const mx = l.result === 'Wrong item' ? 0 : Math.min(l.received_qty, l.requested_qty);
+             return `<div class="rounded-xl ring-1 ring-slate-200 p-3 w-48"><div class="text-xs text-slate-500 truncate">Dòng ${l.line_no} · ${esc(l.product_name || l.product_id)}</div>
+               <div class="text-xs text-slate-500">nhận ${l.received_qty} · ${esc(vn('result', l.result))} · tối đa ${mx}</div>
+               <input data-acc="${l.line_no}" type="number" min="0" max="${mx}" step="1" class="inp mt-1" placeholder="Số chấp nhận"></div>`; }).join('')}</div>
+           <button id="finalBtn" data-act="insp-final" class="btn-g" disabled>${ico('check', 'size-4')} Chốt kiểm định</button>`}
+    </div></div>`;
+}
+function updateFinalizeBtn() {
+  const b = $('finalBtn'); if (!b) return;
+  const ins = [...document.querySelectorAll('[data-acc]')];
+  b.disabled = !ins.length || ins.some(i => !/^\d+$/.test(i.value));
+}
+document.addEventListener('input', e => { if (e.target.matches('[data-acc]')) updateFinalizeBtn(); });
+
+function panelRefund(d) {
+  const hm = d.han_muc || {}, pf = d.thanh_toan, v = d.phieu_hoan, r = d.yeu_cau;
+  const basis = r.request_type === 'Return'
+    ? d.dong.filter(l => l.accepted_qty > 0).map(l => `${l.accepted_qty} × ${l.product_name || l.product_id} (${money(l.selling_price)})`).join(' + ') + '; không hoàn phí vận chuyển'
+    : `Hủy cả đơn ${r.order_id}: hoàn giá trị hàng, không hoàn phí vận chuyển`;
+  const payForm = `<div class="grid sm:grid-cols-[1fr_1fr_auto] gap-3 items-end">
+      <div><label class="lbl">Số tiền đã thu (đ)</label><input id="dp-amt" type="number" min="0" step="1000" value="${pf ? Number(pf.collected_amount) : ''}" class="inp"></div>
+      <div><label class="lbl">Phương thức</label><select id="dp-method" class="inp">${opts('pay', Object.keys(L.pay), pf && pf.payment_method)}</select></div>
+      <button data-act="pay-save" data-scope="dp" data-order="${esc(r.order_id)}" class="btn-o">Lưu dữ kiện thanh toán</button></div>`;
+  let body = '';
+  if (!pf) body = `${note('Chưa có dữ kiện thanh toán đã xác minh. Hệ thống không coi số đã thu là 0 (FR-34) — hãy đối chiếu chứng từ và ghi lại (UC06).', 'amber')}${payForm}`;
+  else if (!v) {
+    if (Number(pf.collected_amount) === 0) body = `${note('Đã xác minh đơn chưa thu tiền: không lập phiếu hoàn.', 'teal')}<button data-act="refund-none" class="btn-p">Xác nhận chưa thu → Sẵn sàng đóng</button>`;
+    else if (hm.ok) body = `<div class="grid sm:grid-cols-[200px_1fr] gap-3">
+        <div><label class="lbl">Số tiền hoàn (≤ ${money(hm.han_muc)})</label><input id="r-amt" type="number" min="1" max="${Number(hm.han_muc)}" step="1000" value="${Number(hm.han_muc)}" class="inp"></div>
+        <div><label class="lbl">Căn cứ tính</label><input id="r-basis" value="${esc(basis)}" class="inp"></div></div>
+        <button data-act="refund-propose" class="btn-p">Lập phiếu hoàn (FR-33 · FR-35)</button>`;
+    else body = note(esc(hm.ly_do || 'Chưa đủ điều kiện lập phiếu.'), 'amber');
+    body += `<details class="text-sm"><summary class="cursor-pointer text-slate-500">Sửa dữ kiện thanh toán (UC06)</summary><div class="pt-3">${payForm}</div></details>`;
+  } else if (v.status === 'Pending confirmation') {
+    body = `${note(`Phiếu ${money(v.refund_amount)} đang <b>Chờ xác nhận</b>. Chuyển tiền cho khách ngoài hệ thống (ngân hàng / ví), sau đó nhập số chứng từ.`, 'violet')}
+      <div class="grid sm:grid-cols-[1fr_auto] gap-3 items-end"><div><label class="lbl">Số chứng từ / mã giao dịch</label><input id="r-ref" class="inp" placeholder="VD: VCB-FT26352001"></div>
+      <button data-act="refund-confirm" class="btn-g">${ico('check', 'size-4')} Xác nhận đã hoàn tiền (FR-36)</button></div>
+      <div class="text-xs text-slate-500">Phiếu đã lưu thì không sửa được.</div>`;
+  }
+  return `<div class="space-y-4"><div class="font-semibold">Hoàn tiền (UC19 · UC20)</div>${hmHtml(hm)}${body}</div>`;
+}
+
+// =====================================================================================
+// 8. BẢN NHÁP CHATBOT — tiếp nhận thành yêu cầu (UC08 + FR-42)
+// =====================================================================================
+async function openDraft(id) {
+  drawerState = { type: 'dr', id };
+  openDrawer(drawerHead(id, '', '') + `<div class="p-6 text-sm text-slate-400">Đang tải…</div>`);
+  await renderDraft();
+}
+async function renderDraft() {
+  const id = drawerState.id;
+  const d = await rpc('cskh_chi_tiet_ban_nhap', { p_draft_id: id });
+  if (!drawerState || drawerState.id !== id) return;
+  drawerState.data = d;
+  const b = d.ban_nhap, canIntake = me.role === 'Customer care' && b.status === 'Awaiting staff intake';
+  $('drawerPanel').innerHTML = drawerHead(b.draft_id, `<div class="text-xs text-slate-500 mb-0.5">Bản nháp khách gửi qua chatbot · ${fmt(b.created_at)}</div>`, badge(b.status)) + `
+  <div class="p-6 grid xl:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)] gap-5 items-start">
+    <div class="space-y-5">
+      ${section('Thông tin khách tự khai (chưa xác minh)', `<dl class="grid grid-cols-[120px_1fr] gap-y-2 text-sm">
+        <dt class="text-slate-500">Mã đơn khai</dt><dd class="font-semibold">${esc(b.stated_order_code)} ${d.don_ton_tai ? '<span class="tag bg-emerald-50 text-emerald-700 ring-emerald-200">có trong hệ thống</span>' : '<span class="tag bg-rose-50 text-rose-700 ring-rose-200">không tìm thấy</span>'}</dd>
+        <dt class="text-slate-500">Liên hệ</dt><dd>${esc(b.stated_contact)}</dd>
+        <dt class="text-slate-500">Lý do</dt><dd>${esc(vn('reason', b.reason_code))}</dd>
+        <dt class="text-slate-500">Chi tiết</dt><dd>${esc(b.stated_details)}</dd>
+        <dt class="text-slate-500">Checklist ảnh</dt><dd>${b.checklist_complete ? '<span class="text-emerald-700">Đủ theo hướng dẫn</span>' : '<span class="text-amber-700">Chưa đủ — có thể đề nghị khách bổ sung</span>'}</dd></dl>`)}
+      ${section(`Ảnh khách gửi · ${d.anh.length}`, photosHtml(d.anh.map(p => ({ ...p, stage: 'Chatbot' })), 'Khách chưa gửi ảnh'))}
+    </div>
+    <div>${canIntake ? section('Tiếp nhận: xác minh đơn thật và tạo yêu cầu trả hàng (UC08)', `
+        <div class="text-sm text-slate-600 mb-3">Chatbot không kiểm tra gì. CSKH đối chiếu đơn, chọn đúng dòng hàng và số lượng. Bản nháp không giữ số lượng.</div>
+        <div class="flex gap-2 items-end"><div class="flex-1"><label class="lbl">Mã đơn thật</label><input id="ik-order" value="${esc(b.stated_order_code)}" class="inp"></div>
+          <button data-act="ik-load" class="btn-o">Tra đơn</button></div>
+        <div id="ik-form" class="mt-4"></div>`)
+      : b.status === 'Accepted' ? note(`Đã tiếp nhận ${fmt(b.accepted_at)} và tạo yêu cầu <button data-act="open-rq" data-id="${esc(d.yeu_cau)}" class="font-semibold underline">${esc(d.yeu_cau)}</button>.`, 'blue')
+      : note('Chỉ CSKH được tiếp nhận bản nháp.', 'slate')}</div>
+  </div>`;
+  hydratePhotos($('drawerPanel'));
+  if (canIntake && d.don_ton_tai) ACT['ik-load']();
+}
+
+// Form tạo yêu cầu dùng chung cho trang Đơn hàng (cf) và tiếp nhận bản nháp (ik)
+const forms = {};
+function createFormHtml(p, o, opt) {
+  forms[p] = { order_id: o.don.order_id, type: opt.type || 'Return', draft_id: opt.draft_id || null, lines: o.dong };
+  const f = forms[p];
+  return `<div class="space-y-4">
+    ${opt.fixedType ? '' : `<div class="flex gap-2">${['Return', 'Cancellation'].map(t => `<button data-act="cf-type" data-p="${p}" data-t="${t}" class="btn ${f.type === t ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'} py-1.5">${t === 'Return' ? 'Trả hàng (UC08)' : 'Hủy cả đơn (UC07)'}</button>`).join('')}</div>`}
+    <div class="grid sm:grid-cols-2 gap-3">
+      <div><label class="lbl">Lý do</label><select id="${p}-reason" class="inp" data-chk="${p}">${opts('reason', f.type === 'Return' ? RETURN_REASONS : CANCEL_REASONS, opt.reason)}</select></div>
+      <div><label class="lbl">Ghi chú tiếp nhận (người tạo & thời điểm tự ghi — FR-11)</label><input id="${p}-note" value="${esc(opt.note || '')}" class="inp"></div>
+    </div>
+    <div id="${p}-lines" class="${f.type === 'Return' ? '' : 'hidden'}">
+      <div class="text-xs text-slate-500 mb-1">Chọn số lượng trả từng dòng (để trống = không trả dòng đó)</div>
+      <div class="overflow-x-auto"><table class="tbl"><thead><tr><th>#</th><th>Sản phẩm</th><th class="text-right">Đã mua</th><th class="text-right">Còn được trả</th><th>Số lượng trả</th></tr></thead><tbody>
+        ${o.dong.map(l => `<tr><td>${l.line_no}</td><td>${esc(l.product_name || l.product_id)} <span class="text-xs text-slate-500">${esc(l.variant || '')}</span></td>
+          <td class="text-right">${l.quantity}</td><td class="text-right">${l.con_duoc_tra}</td>
+          <td><input data-chk="${p}" data-line="${l.line_no}" data-form="${p}" type="number" min="0" step="1" class="inp w-24" ${l.con_duoc_tra <= 0 ? 'disabled placeholder="0"' : ''}></td></tr>`).join('')}</tbody></table></div></div>
+    ${opt.photos === false ? '' : `<div><label class="lbl">Ảnh bằng chứng (tùy chọn, JPG/PNG ≤ 5 MB)</label><input id="${p}-photos" type="file" accept="image/jpeg,image/png" multiple class="inp p-1.5"></div>`}
+    <div class="rounded-xl bg-slate-50 ring-1 ring-slate-200 p-4"><div class="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-2">Kiểm tra điều kiện — tự cập nhật khi nhập liệu</div><div id="${p}-checks" class="text-sm text-slate-400">…</div></div>
+    <button id="${p}-submit" data-act="create-req" data-p="${p}" class="btn-p" disabled>Tạo ${f.type === 'Return' ? 'yêu cầu trả hàng' : 'yêu cầu hủy đơn'}${f.draft_id ? ' & tiếp nhận ' + esc(f.draft_id) : ''}</button>
+  </div>`;
+}
+function formLines(p) {
+  return [...document.querySelectorAll(`[data-form="${p}"][data-line]`)].filter(i => i.value !== '' && Number(i.value) !== 0)
+    .map(i => ({ line_no: Number(i.dataset.line), qty: Number(i.value) }));
+}
+const runCheck = {};
+function scheduleCheck(p) {
+  if (!runCheck[p]) runCheck[p] = debounce(async () => {
+    const f = forms[p]; if (!f || !$(`${p}-checks`)) return;
+    try {
+      const res = await rpc('rma_kiem_tra', { p_loai: f.type, p_order_id: f.order_id, p_ly_do: $(`${p}-reason`).value, p_dong: f.type === 'Return' ? formLines(p) : [] });
+      $(`${p}-checks`).innerHTML = checksHtml(res.kiem_tra) + (res.ok_tao && !res.ok_duyet ? '<div class="mt-2 text-xs text-amber-700">Tạo được nhưng chưa đủ điều kiện duyệt — cảnh báo lúc tiếp nhận không phải là duyệt.</div>' : '');
+      $(`${p}-submit`).disabled = !res.ok_tao;
+    } catch (e) { $(`${p}-checks`).innerHTML = `<span class="text-rose-700">${esc(e.message)}</span>`; }
+  }, 350);
+  runCheck[p]();
+}
+document.addEventListener('input', e => { const p = e.target.dataset && e.target.dataset.chk; if (p) scheduleCheck(p); });
+document.addEventListener('change', e => { const p = e.target.dataset && e.target.dataset.chk; if (p) scheduleCheck(p); });
+
+// =====================================================================================
+// 9. ĐƠN HÀNG — tra cứu (FR-04/05), dữ kiện xác minh (UC05/UC06), tạo yêu cầu, nhập CSV (FR-03)
+// =====================================================================================
+let orderId = '';
+async function viewOrders() {
+  const canImport = ['Customer care', 'Technical staff'].includes(me.role);
+  $('content').innerHTML = `<div class="space-y-5">
+    <div class="card p-4"><div class="flex flex-wrap gap-3 items-end">
+      <div class="flex-1 min-w-60"><label class="lbl">Mã đơn hàng (FR-04)</label><input id="o-id" value="${esc(orderId)}" class="inp" placeholder="VD: a1001 hoặc 77201"></div>
+      <button data-act="order-load" class="btn-p">Tra cứu</button></div>
+      <div class="mt-3 flex flex-wrap gap-1.5 items-center"><span class="text-xs text-slate-500 mr-1">Đơn mẫu:</span>${SAMPLE_ORDERS.map(o => `<button data-act="order-sample" data-id="${o}" class="rounded-full bg-slate-100 hover:bg-blue-100 hover:text-blue-800 px-2.5 py-0.5 text-xs">${o}</button>`).join('')}</div></div>
+    <div id="o-result"></div>
+    ${canImport ? `<div class="card"><div class="card-h text-sm">Nhập đơn gốc từ CSV (FR-03)</div><div class="p-5 space-y-3 text-sm">
+      <div class="text-slate-600">Cột bắt buộc: <code class="text-xs bg-slate-100 px-1 rounded">source, order_id, line_id, customer_id, product_id, variant, quantity, line_price, order_date, source_status, historical_returned_qty</code>
+        (tùy chọn: product_name, category). <b>line_price</b> là tổng tiền của dòng. Đơn đã có sẽ được bỏ qua.</div>
+      <div class="flex flex-wrap gap-3 items-end"><input id="csv-file" type="file" accept=".csv,text/csv" class="inp p-1.5 max-w-sm">
+        <button data-act="import-csv" class="btn-p">Nhập CSV</button><button data-act="csv-template" class="btn-o">Tải file mẫu</button></div>
+      <div id="csv-result"></div></div></div>` : ''}
+  </div>`;
+  $('o-id').addEventListener('keydown', e => { if (e.key === 'Enter') ACT['order-load'](); });
+  if (orderId) await loadOrder(orderId);
+}
+async function loadOrder(id) {
+  orderId = id;
+  const box = $('o-result'); if (!box) return;
+  box.innerHTML = '<div class="text-sm text-slate-400">Đang tải…</div>';
+  let d;
+  try { d = await rpc('rma_tra_cuu_don', { p_order_id: id }); }
+  catch (e) { box.innerHTML = note(esc(e.message), 'rose'); return; }
+  const o = d.don, gn = d.giao_nhan, pf = d.thanh_toan, isCS = me.role === 'Customer care', isKT = me.role === 'Accountant';
+  box.innerHTML = `<div class="space-y-5">
+    <div class="card p-5 flex flex-wrap gap-x-8 gap-y-2 items-center">
+      <div><div class="text-xs text-slate-500">Đơn hàng</div><div class="text-2xl font-bold">${esc(o.order_id)}</div></div>
+      <div><div class="text-xs text-slate-500">Khách</div><div class="font-semibold">${esc(o.customer_id)}</div></div>
+      <div><div class="text-xs text-slate-500">Ngày đặt</div><div class="font-semibold">${fmtD(o.order_date)}</div></div>
+      <div><div class="text-xs text-slate-500">Nguồn</div><div class="font-semibold">${esc(o.source)}${o.source_status ? ` · ${esc(o.source_status)}` : ''}</div></div>
+      <div><div class="text-xs text-slate-500">Giá trị hàng</div><div class="font-semibold">${money(d.gia_tri_hang)}</div></div>
+      ${o.is_cancelled ? '<span class="tag bg-rose-600 text-white ring-rose-700">Đơn đã hủy</span>' : ''}</div>
+    <div class="grid xl:grid-cols-[minmax(0,1.5fr)_minmax(330px,1fr)] gap-5 items-start">
+      <div class="space-y-5">
+        <div class="card overflow-hidden"><div class="card-h text-sm">Dòng hàng (FR-05)</div><div class="overflow-x-auto"><table class="tbl"><thead><tr><th>#</th><th>Sản phẩm</th><th>Biến thể</th><th class="text-right">SL</th><th class="text-right">Đơn giá</th><th class="text-right">Đã trả (lịch sử)</th><th class="text-right">Còn được trả</th></tr></thead><tbody>
+          ${d.dong.map(l => `<tr><td>${l.line_no}</td><td><div class="font-medium">${esc(l.product_name || l.product_id)}</div><div class="text-xs text-slate-500">${esc(l.product_id)}${l.category ? ' · ' + esc(l.category) : ''}</div></td><td>${esc(l.variant || '—')}</td>
+            <td class="text-right">${l.quantity}</td><td class="text-right">${money(l.selling_price)}</td><td class="text-right">${l.historical_returned_qty}</td><td class="text-right font-semibold">${l.con_duoc_tra}</td></tr>`).join('')}</tbody></table></div></div>
+        ${isCS && !o.is_cancelled ? section('Tạo yêu cầu cho đơn này', createFormHtml('cf', d, { type: 'Return' })) : ''}
+      </div>
+      <div class="space-y-5">
+        ${section('Giao nhận đã xác minh với kho (UC05 · FR-06)', `
+          ${gn ? `<div class="text-sm mb-3"><b>${esc(vn('handover', gn.handover_status))}</b>${gn.received_date ? ` · khách nhận ${fmtD(gn.received_date)}` : ''}<div class="text-xs text-slate-500">${esc(gn.verified_by_name)} · ${fmt(gn.verified_at)}</div></div>` : '<div class="text-sm text-amber-700 mb-3">Chưa xác minh.</div>'}
+          ${isCS && !o.is_cancelled ? `<div class="grid grid-cols-2 gap-3 items-end">
+            <div><label class="lbl">Trạng thái bàn giao</label><select id="g-st" class="inp">${opts('handover', Object.keys(L.handover), gn ? gn.handover_status : 'Handed over')}</select></div>
+            <div><label class="lbl">Ngày khách nhận</label><input id="g-date" type="date" max="${todayVN()}" min="${o.order_date}" value="${gn && gn.received_date ? gn.received_date : ''}" class="inp"></div>
+            <button data-act="deliv-save" class="btn-o col-span-2">Lưu dữ kiện giao nhận</button></div>
+            <div class="text-xs text-slate-500 mt-2">Hủy đơn chỉ duyệt được khi đã xác minh "Còn trong kho". Trả hàng cần ngày khách nhận.</div>` : ''}`)}
+        ${section('Thanh toán đã xác minh (UC06 · FR-07)', `
+          ${pf ? `<div class="text-sm mb-3">Đã thu <b>${money(pf.collected_amount)}</b> · ${esc(vn('pay', pf.payment_method))}<div class="text-xs text-slate-500">${esc(pf.verified_by_name)} · ${fmt(pf.verified_at)}</div></div>` : '<div class="text-sm text-amber-700 mb-3">Chưa xác minh — không coi là 0.</div>'}
+          ${isKT ? `<div class="grid grid-cols-2 gap-3 items-end">
+            <div><label class="lbl">Số tiền đã thu (đ)</label><input id="op-amt" type="number" min="0" step="1000" value="${pf ? Number(pf.collected_amount) : ''}" class="inp"></div>
+            <div><label class="lbl">Phương thức</label><select id="op-method" class="inp">${opts('pay', Object.keys(L.pay), pf && pf.payment_method)}</select></div>
+            <button data-act="pay-save" data-scope="op" data-order="${esc(o.order_id)}" class="btn-o col-span-2">Lưu dữ kiện thanh toán</button></div>` : ''}`)}
+        ${section(`Yêu cầu của đơn · ${d.yeu_cau.length}`, d.yeu_cau.length ? `<div class="-mx-5 -my-5">${d.yeu_cau.map(r => `<button data-act="open-rq" data-id="${esc(r.request_id)}" class="w-full text-left px-5 py-3 hover:bg-slate-50 flex items-center gap-2 border-b border-slate-100 last:border-0">
+            <b>${esc(r.request_id)}</b>${typeTag(r.request_type)}${badge(r.status)}<span class="ml-auto text-xs text-slate-500">${fmt(r.created_at)}</span></button>`).join('')}</div>` : '<div class="text-sm text-slate-400">Chưa có yêu cầu.</div>')}
+      </div>
+    </div></div>`;
+  if ($('cf-checks')) scheduleCheck('cf');
+}
+
+// =====================================================================================
+// 10. BÁO CÁO (FR-39, FR-40) · LỊCH SỬ (FR-38) · NHÂN VIÊN & CHÍNH SÁCH (UC27)
+// =====================================================================================
+const repF = { tu: '', den: '' };
+let repData = null;
+async function viewReports() {
+  $('content').innerHTML = `<div class="space-y-5">
+    <div class="card p-4 flex flex-wrap gap-3 items-end">
+      <div><label class="lbl">Yêu cầu tạo từ ngày</label><input id="r-tu" type="date" value="${repF.tu}" class="inp"></div>
+      <div><label class="lbl">Đến ngày</label><input id="r-den" type="date" value="${repF.den}" class="inp"></div>
+      <button data-act="rep-apply" class="btn-p">Áp dụng</button>
+      <button data-act="rep-export" class="btn-o">Xuất CSV gửi chủ shop</button>
+      <div class="text-xs text-slate-500 ml-auto max-w-sm">Chủ shop không đăng nhập; CSKH xuất CSV gửi chủ shop (DFD 6.3). Đếm theo mã yêu cầu, không đếm lặp theo dòng.</div></div>
+    <div id="repBody"></div></div>`;
+  await loadReports();
+}
+async function loadReports() {
+  const s = repData = await rpc('rma_thong_ke', { p_tu: repF.tu || null, p_den: repF.den || null });
+  const box = $('repBody'); if (!box) return;
+  const types = ['Return', 'Cancellation'];
+  const cell = (t, st) => (s.ma_tran.find(x => x.loai === t && x.trang_thai === st) || {}).so || 0;
+  const maxR = Math.max(1, ...s.ly_do.map(x => x.so));
+  const maxP = Math.max(1, ...s.theo_san_pham.map(x => Number(x.ty_le) || 0));
+  box.innerHTML = kpis(s) + `<div class="grid xl:grid-cols-[minmax(0,1.5fr)_minmax(330px,1fr)] gap-5 mt-5 items-start">
+    <div class="card overflow-hidden"><div class="card-h text-sm">Loại × trạng thái (FR-39)</div><div class="overflow-x-auto"><table class="tbl"><thead><tr><th>Loại</th>${STATUSES.map(st => `<th class="text-right">${esc(vn('status', st))}</th>`).join('')}<th class="text-right">Tổng</th></tr></thead><tbody>
+      ${types.map(t => `<tr><td class="font-medium">${esc(vn('type', t))}</td>${STATUSES.map(st => `<td class="text-right ${cell(t, st) ? 'font-semibold' : 'text-slate-300'}">${cell(t, st)}</td>`).join('')}<td class="text-right font-bold">${STATUSES.reduce((a, st) => a + cell(t, st), 0)}</td></tr>`).join('')}</tbody></table></div></div>
+    <div class="card"><div class="card-h text-sm">Lý do hàng đầu</div><div class="p-5 space-y-2">${s.ly_do.length ? s.ly_do.map(x => `<div><div class="flex justify-between text-sm"><span>${esc(vn('reason', x.ly_do))}</span><b>${x.so}</b></div>
+      <div class="h-2 rounded-full bg-slate-100 mt-1"><div class="h-2 rounded-full bg-blue-600" style="width:${(100 * x.so / maxR).toFixed(0)}%"></div></div></div>`).join('') : '<div class="text-sm text-slate-400">Chưa có dữ liệu</div>'}</div></div>
+  </div>
+  <div class="card overflow-hidden mt-5"><div class="card-h text-sm">Tỷ lệ trả theo sản phẩm <span class="text-xs font-normal text-slate-500 ml-2">yêu cầu trả còn hiệu lực ÷ số đã bán · ${s.don_co_tra}/${s.tong_don} đơn có yêu cầu trả · ${s.don_da_huy} đơn đã hủy</span></div>
+    <div class="overflow-x-auto"><table class="tbl"><thead><tr><th>Sản phẩm</th><th>Nhóm</th><th class="text-right">Đã bán</th><th class="text-right">Yêu cầu trả</th><th class="text-right">Trả lịch sử (DMC)</th><th class="w-1/3">Tỷ lệ trả</th></tr></thead><tbody>
+    ${s.theo_san_pham.map(x => `<tr><td><div class="font-medium">${esc(x.product_name)}</div><div class="text-xs text-slate-500">${esc(x.product_id)}</div></td><td>${esc(x.category || '—')}</td><td class="text-right">${x.da_ban}</td><td class="text-right">${x.yeu_cau_tra}</td><td class="text-right">${x.tra_lich_su}</td>
+      <td><div class="flex items-center gap-2"><div class="h-2 flex-1 rounded-full bg-slate-100"><div class="h-2 rounded-full bg-violet-600" style="width:${((Number(x.ty_le) || 0) * 100 / maxP).toFixed(0)}%"></div></div><span class="w-12 text-right text-sm font-semibold">${x.ty_le ?? 0}%</span></div></td></tr>`).join('')}</tbody></table></div></div>`;
+}
+const logF = { tu: '', den: '', tim: '' };
+async function viewLogs() {
+  $('content').innerHTML = `<div class="card">
+    <div class="p-4 flex flex-wrap gap-3 items-end border-b border-slate-100">
+      <div><label class="lbl">Từ ngày</label><input id="l-tu" type="date" value="${logF.tu}" class="inp"></div>
+      <div><label class="lbl">Đến ngày</label><input id="l-den" type="date" value="${logF.den}" class="inp"></div>
+      <div class="flex-1 min-w-52"><label class="lbl">Tìm mã / thao tác</label><input id="l-tim" value="${esc(logF.tim)}" class="inp"></div>
+      <button data-act="log-filter" class="btn-p">Lọc</button>
+      <div class="text-xs text-slate-500 w-full">Tự ghi người làm, thời điểm, trạng thái trước/sau. Không có nút sửa hay xóa (FR-38).</div></div>
+    <div id="logTable" class="overflow-x-auto"></div></div>`;
+  await loadLogs();
+}
+async function loadLogs() {
+  const rows = await rpc('rma_nhat_ky', { p_tu: logF.tu || null, p_den: logF.den || null, p_tim: logF.tim || null });
+  const t = $('logTable'); if (!t) return;
+  t.innerHTML = rows.length ? `<table class="tbl"><thead><tr><th>Thời điểm</th><th>Mã</th><th>Thao tác</th><th>Trạng thái</th><th>Người làm</th><th>Chi tiết</th></tr></thead><tbody>
+    ${rows.map(l => `<tr ${l.request_id ? `data-act="open-rq" data-id="${esc(l.request_id)}" class="cursor-pointer hover:bg-slate-50"` : l.draft_id ? `data-act="open-dr" data-id="${esc(l.draft_id)}" class="cursor-pointer hover:bg-slate-50"` : ''}>
+      <td class="whitespace-nowrap">${fmt(l.acted_at)}</td><td class="font-medium whitespace-nowrap">${esc(l.request_id || l.draft_id || l.order_id || '—')}</td><td>${esc(l.action)}</td>
+      <td class="whitespace-nowrap">${l.to_status ? `${l.from_status ? esc(vn('status', l.from_status)) + ' → ' : ''}${badge(l.to_status)}` : '—'}</td>
+      <td>${esc(l.actor)}${l.actor_role ? `<div class="text-xs text-slate-500">${esc(vn('role', l.actor_role))}</div>` : ''}</td><td class="text-slate-600 max-w-md">${esc(l.detail || '')}</td></tr>`).join('')}</tbody></table>` : empty('Không có thao tác nào');
+}
+async function viewStaff() {
+  const rows = await rpc('it_ds_nhan_vien');
+  $('content').innerHTML = `<div class="grid xl:grid-cols-[minmax(0,1.6fr)_minmax(330px,1fr)] gap-5 items-start">
+    <div class="card overflow-hidden"><div class="card-h text-sm">Tài khoản nhân viên (D1 · UC27)</div><div class="overflow-x-auto"><table class="tbl"><thead><tr><th>Email đăng nhập</th><th>Họ tên</th><th>Vai trò</th><th>Hoạt động</th><th>Đăng nhập</th><th></th></tr></thead><tbody>
+      ${rows.map(s => `<tr><td class="font-medium">${esc(s.username)}</td><td>${esc(s.full_name)}</td>
+        <td><select id="s-role-${s.staff_id}" class="inp w-40">${opts('role', ALL, s.role)}</select></td>
+        <td><input id="s-act-${s.staff_id}" type="checkbox" ${s.is_active ? 'checked' : ''} class="size-4"></td>
+        <td>${s.co_dang_nhap ? '<span class="tag bg-emerald-50 text-emerald-700 ring-emerald-200">có</span>' : '<span class="tag bg-amber-50 text-amber-700 ring-amber-200">chưa</span>'}</td>
+        <td class="whitespace-nowrap"><button data-act="staff-save" data-id="${s.staff_id}" class="btn-o py-1">Lưu</button> <button data-act="staff-pass" data-id="${s.staff_id}" class="btn-o py-1">Đặt mật khẩu</button></td></tr>`).join('')}</tbody></table></div>
+      <div class="px-5 py-3 text-xs text-slate-500">Mật khẩu được Supabase Auth băm bcrypt có salt (NFR-04). Quyền ghi kiểm tra ở phía máy chủ theo vai trò (NFR-05).</div></div>
+    <div class="card"><div class="card-h text-sm">Tạo tài khoản mới</div><div class="p-5 space-y-3">
+      <div><label class="lbl">Email</label><input id="n-email" type="email" class="inp"></div>
+      <div><label class="lbl">Họ tên</label><input id="n-name" class="inp"></div>
+      <div><label class="lbl">Vai trò</label><select id="n-role" class="inp">${opts('role', ALL, 'Customer care')}</select></div>
+      <div><label class="lbl">Mật khẩu (≥ 8 ký tự)</label><input id="n-pass" type="text" class="inp"></div>
+      <button data-act="staff-create" class="btn-p w-full">Tạo tài khoản</button></div></div></div>`;
+}
+async function viewPolicy() {
+  const rows = await rpc('it_ds_chinh_sach'), cur = rows.find(p => p.is_active) || {}, isIT = me.role === 'Technical staff';
+  $('content').innerHTML = `<div class="grid xl:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)] gap-5 items-start">
+    <div class="space-y-5">
+      <div class="card p-5"><div class="text-xs text-slate-500">Chính sách đang áp dụng · phiên bản ${esc(cur.policy_version)}</div>
+        <div class="grid grid-cols-2 gap-4 mt-3">
+          <div><div class="text-3xl font-bold text-blue-700">${esc(cur.return_window_days)} ngày</div><div class="text-xs text-slate-500">Thời hạn trả R (FR-21)</div></div>
+          <div><div class="text-3xl font-bold">${esc(cur.risk_window_days)} ngày</div><div class="text-xs text-slate-500">Cửa sổ đánh giá rủi ro (FR-41)</div></div>
+          <div class="col-span-2 text-sm"><b>High</b>: ≥ ${esc(cur.high_min_returns)} lần trả và ≥ ${esc(cur.high_min_reasons)} lý do khác nhau · <b>Medium</b>: ≥ ${esc(cur.medium_min_returns)} lần · còn lại <b>Low</b> · chưa có lịch sử: <i>Not enough data</i>. Chỉ cảnh báo, không tự quyết.</div></div></div>
+      ${isIT ? `<div class="card"><div class="card-h text-sm">Tạo phiên bản chính sách mới (UC27)</div><div class="p-5 grid grid-cols-2 gap-3">
+        <div><label class="lbl">Thời hạn trả R (ngày)</label><input id="pol-r" type="number" min="1" max="90" value="${esc(cur.return_window_days)}" class="inp"></div>
+        <div><label class="lbl">Cửa sổ rủi ro (ngày)</label><input id="pol-w" type="number" min="1" max="365" value="${esc(cur.risk_window_days)}" class="inp"></div>
+        <div><label class="lbl">High: số lần ≥</label><input id="pol-hl" type="number" min="1" value="${esc(cur.high_min_returns)}" class="inp"></div>
+        <div><label class="lbl">High: số lý do ≥</label><input id="pol-hr" type="number" min="1" value="${esc(cur.high_min_reasons)}" class="inp"></div>
+        <div><label class="lbl">Medium: số lần ≥</label><input id="pol-ml" type="number" min="1" value="${esc(cur.medium_min_returns)}" class="inp"></div>
+        <div class="flex items-end"><button data-act="policy-create" class="btn-p w-full">Áp dụng phiên bản mới</button></div>
+        <div class="col-span-2 text-xs text-slate-500">Yêu cầu cũ giữ phiên bản chính sách lúc tạo; yêu cầu mới dùng phiên bản mới.</div></div></div>` : ''}
+    </div>
+    <div class="card overflow-hidden"><div class="card-h text-sm">Các phiên bản (D7)</div><div class="overflow-x-auto"><table class="tbl"><thead><tr><th>Phiên bản</th><th class="text-right">R</th><th class="text-right">Cửa sổ</th><th>High</th><th class="text-right">Medium</th><th>Hiệu lực từ</th><th>Người tạo</th></tr></thead><tbody>
+      ${rows.map(p => `<tr><td class="font-medium">v${p.policy_version} ${p.is_active ? '<span class="tag bg-emerald-50 text-emerald-700 ring-emerald-200">đang dùng</span>' : ''}</td><td class="text-right">${p.return_window_days}</td><td class="text-right">${p.risk_window_days}</td>
+        <td>≥${p.high_min_returns} lần, ≥${p.high_min_reasons} lý do</td><td class="text-right">≥${p.medium_min_returns}</td><td>${fmt(p.effective_from)}</td><td>${esc(p.created_by_name)}</td></tr>`).join('')}</tbody></table></div></div></div>`;
+}
+
+// =====================================================================================
+// 11. HÀNH ĐỘNG (một bộ xử lý click chung)
+// =====================================================================================
+const rid = () => drawerState && drawerState.id;
+async function afterAction(msg) { toast(msg); await (drawerState && drawerState.type === 'dr' ? renderDraft() : renderRequest()); refreshSoon(); }
+const ACT = {
+  'fill-demo': el => { $('lgEmail').value = el.dataset.email; $('lgPass').value = DEMO_PASS; $('lgPass').focus(); },
+  'logout': async () => { await sb.auth.signOut(); },
+  'menu': () => $('sidebar').classList.toggle('-translate-x-full'),
+  'go': el => go(el.dataset.view),
+  'open-rq': el => openRequest(el.dataset.id),
+  'open-dr': el => openDraft(el.dataset.id),
+  'close-drawer': () => closeDrawer(),
+  'reload-drawer': () => drawerState.type === 'dr' ? renderDraft() : renderRequest(),
+  'draft-tab': el => { draftTab = el.dataset.k; viewDrafts(); },
+
+  // CSKH · UC13 / UC10
+  'approve': async el => {
+    if (!confirm(`Duyệt ${rid()}? Hệ thống sẽ kiểm tra lại toàn bộ điều kiện trước khi ghi.`)) return;
+    const res = await busy(el, () => rpc('cskh_duyet', { p_request_id: rid(), p_ghi_chu: $('a-note').value }));
+    await afterAction(`Đã duyệt → ${vn('status', res.status)}`);
+  },
+  'reject': async el => {
+    const why = $('a-note').value.trim(); if (why.length < 5) { toast('Hãy nhập lý do từ chối (ít nhất 5 ký tự) vào ô ghi chú.', 'err'); $('a-note').focus(); return; }
+    if (!confirm(`Từ chối ${rid()}?`)) return;
+    await busy(el, () => rpc('cskh_tu_choi', { p_request_id: rid(), p_ly_do: why }));
+    await afterAction('Đã từ chối, số lượng đang giữ được giải phóng');
+  },
+  'withdraw': async el => {
+    const why = $('a-note').value.trim(); if (why.length < 3) { toast('Hãy nhập lý do rút yêu cầu vào ô ghi chú.', 'err'); $('a-note').focus(); return; }
+    if (!confirm(`Rút ${rid()} theo đề nghị của khách?`)) return;
+    await busy(el, () => rpc('cskh_rut_yeu_cau', { p_request_id: rid(), p_ly_do: why }));
+    await afterAction('Đã rút yêu cầu');
+  },
+  'risk': async () => { await rpc('cskh_danh_gia_rui_ro', { p_request_id: rid() }); await afterAction('Đã đánh giá lại rủi ro'); },
+  'save-waybill': async el => {
+    await busy(el, () => rpc('cskh_ghi_van_don', { p_request_id: rid(), p_hang: $('a-carrier').value, p_ma_van_don: $('a-waybill').value }));
+    await afterAction('Đã ghi vận đơn hoàn');
+  },
+  'conclude': async el => {
+    const huong = (document.querySelector('input[name="a-huong"]:checked') || {}).value;
+    if (huong === 'reject' && !confirm('Từ chối giải quyết hồ sơ này?')) return;
+    const res = await busy(el, () => rpc('cskh_ket_luan', { p_request_id: rid(), p_ket_luan: $('a-concl').value, p_huong: huong }));
+    await afterAction(`Đã ghi kết luận → ${vn('status', res.status)}`);
+  },
+  'close-case': async el => { await busy(el, () => rpc('cskh_dong_ho_so', { p_request_id: rid() })); await afterAction('Đã đóng hồ sơ → Hoàn tất'); },
+  'add-photos': async el => {
+    if (!$('a-photos').files.length) { toast('Hãy chọn ảnh trước.', 'err'); return; }
+    await busy(el, async () => { const paths = await uploadFiles('a-photos'); await rpc('cskh_them_anh', { p_request_id: rid(), p_anh: paths }); });
+    await afterAction('Đã đính kèm ảnh');
+  },
+
+  // KHO · P4
+  'insp-save': async el => {
+    const d = drawerState.data, rows = [];
+    for (const l of d.dong) {
+      const rc = $(`i-rcv-${l.line_no}`).value, rs = $(`i-res-${l.line_no}`).value, ds = $(`i-dis-${l.line_no}`).value, nt = $(`i-note-${l.line_no}`).value;
+      if (rc === '' && !rs && !ds) continue;
+      if (rc === '' || !rs || !ds) { toast(`Dòng ${l.line_no}: cần nhập đủ số thực nhận, kết quả và hướng xử lý.`, 'err'); return; }
+      if (!/^\d+$/.test(rc)) { toast(`Dòng ${l.line_no}: số thực nhận phải là số nguyên ≥ 0.`, 'err'); return; }
+      rows.push({ line_no: l.line_no, received_qty: Number(rc), result: rs, disposition: ds, note: nt });
+    }
+    if (!rows.length && !$('i-photos').files.length) { toast('Chưa có dòng nào được nhập.', 'err'); return; }
+    const res = await busy(el, async () => { const paths = await uploadFiles('i-photos'); return rpc('kho_ghi_nhan', { p_request_id: rid(), p_dong: rows, p_anh: paths }); });
+    await afterAction(`Đã lưu ${res.so_dong_da_ghi}/${res.so_dong} dòng`);
+  },
+  'insp-exc': async el => {
+    const line = $('x-line').value;
+    if (!confirm('Báo bất thường? Hồ sơ sẽ chuyển sang Chờ xác minh và chặn hoàn tiền.')) return;
+    await busy(el, () => rpc('kho_bao_bat_thuong', { p_request_id: rid(), p_loai: $('x-type').value, p_mo_ta: $('x-desc').value, p_line_no: line ? Number(line) : null }));
+    await afterAction('Đã báo bất thường → Chờ xác minh');
+  },
+  'insp-final': async el => {
+    const acc = [...document.querySelectorAll('[data-acc]')].map(i => ({ line_no: Number(i.dataset.acc), accepted_qty: Number(i.value) }));
+    const tot = acc.reduce((a, x) => a + x.accepted_qty, 0);
+    if (!confirm(`Chốt kiểm định với tổng ${tot} sản phẩm được chấp nhận? Sau khi chốt sẽ không sửa được.`)) return;
+    const res = await busy(el, () => rpc('kho_chot', { p_request_id: rid(), p_chap_nhan: acc }));
+    await afterAction(`Đã chốt kiểm định → ${vn('status', res.status)}`);
+  },
+
+  // KẾ TOÁN · P5
+  'pay-save': async el => {
+    const sc = el.dataset.scope, amt = $(sc + '-amt').value; if (amt === '' || Number(amt) < 0) { toast('Hãy nhập số tiền đã thu (≥ 0).', 'err'); return; }
+    await busy(el, () => rpc('kt_ghi_thanh_toan', { p_order_id: el.dataset.order, p_so_tien: Number(amt), p_phuong_thuc: $(sc + '-method').value }));
+    if (sc === 'dp') await afterAction('Đã lưu dữ kiện thanh toán'); else { toast('Đã lưu dữ kiện thanh toán'); loadOrder(orderId); }
+  },
+  'refund-propose': async el => {
+    const amt = Number($('r-amt').value);
+    if (!confirm(`Lập phiếu hoàn ${money(amt)} cho ${rid()}? Mỗi yêu cầu chỉ có 1 phiếu.`)) return;
+    await busy(el, () => rpc('kt_lap_phieu', { p_request_id: rid(), p_so_tien: amt, p_can_cu: $('r-basis').value }));
+    await afterAction('Đã lập phiếu hoàn — Chờ xác nhận');
+  },
+  'refund-confirm': async el => {
+    if (!confirm('Xác nhận khoản hoàn đã được chuyển cho khách?')) return;
+    await busy(el, () => rpc('kt_xac_nhan', { p_request_id: rid(), p_so_chung_tu: $('r-ref').value }));
+    await afterAction('Đã xác nhận hoàn tiền → Đã hoàn tiền');
+  },
+  'refund-none': async el => { await busy(el, () => rpc('kt_chua_thu', { p_request_id: rid() })); await afterAction('Đã chuyển → Sẵn sàng đóng'); },
+
+  // ĐƠN HÀNG
+  'order-load': async () => { const v = $('o-id').value.trim(); if (v) await loadOrder(v); },
+  'order-sample': async el => { $('o-id').value = el.dataset.id; await loadOrder(el.dataset.id); },
+  'deliv-save': async el => {
+    const st = $('g-st').value, dt = $('g-date').value || null;
+    await busy(el, () => rpc('cskh_ghi_giao_nhan', { p_order_id: orderId, p_trang_thai: st, p_ngay_nhan: st === 'Handed over' ? dt : null }));
+    toast('Đã lưu dữ kiện giao nhận'); await loadOrder(orderId);
+  },
+  'cf-type': el => {
+    const p = el.dataset.p, f = forms[p]; f.type = el.dataset.t;
+    document.querySelectorAll(`[data-act="cf-type"][data-p="${p}"]`).forEach(b => b.className = `btn ${b.dataset.t === f.type ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'} py-1.5`);
+    $(`${p}-reason`).innerHTML = opts('reason', f.type === 'Return' ? RETURN_REASONS : CANCEL_REASONS);
+    $(`${p}-lines`).classList.toggle('hidden', f.type !== 'Return');
+    $(`${p}-submit`).textContent = f.type === 'Return' ? 'Tạo yêu cầu trả hàng' : 'Tạo yêu cầu hủy đơn';
+    scheduleCheck(p);
+  },
+  'create-req': async el => {
+    const p = el.dataset.p, f = forms[p];
+    const lines = f.type === 'Return' ? formLines(p) : [];
+    const res = await busy(el, async () => {
+      const paths = $(`${p}-photos`) ? await uploadFiles(`${p}-photos`) : [];
+      return rpc('cskh_tao_yeu_cau', { p_loai: f.type, p_order_id: f.order_id, p_ly_do: $(`${p}-reason`).value, p_ghi_chu: $(`${p}-note`).value,
+                                       p_dong: lines, p_draft_id: f.draft_id, p_anh: paths });
+    });
+    toast(`Đã tạo ${res.request_id} — Chờ duyệt`);
+    refreshSoon();
+    if (p === 'cf' && currentView === 'orders') loadOrder(orderId);
+    await openRequest(res.request_id);
+  },
+  'ik-load': async () => {
+    const id = $('ik-order').value.trim(), box = $('ik-form'); if (!id || !box) return;
+    try {
+      const o = await rpc('rma_tra_cuu_don', { p_order_id: id });
+      const b = drawerState.data.ban_nhap;
+      box.innerHTML = `<div class="text-sm mb-3 rounded-xl ring-1 ring-slate-200 p-3">Đơn <b>${esc(o.don.order_id)}</b> · khách ${esc(o.don.customer_id)} · đặt ${fmtD(o.don.order_date)} ·
+          ${o.giao_nhan ? `${esc(vn('handover', o.giao_nhan.handover_status))}${o.giao_nhan.received_date ? ', nhận ' + fmtD(o.giao_nhan.received_date) : ''}` : '<span class="text-amber-700">chưa xác minh giao nhận</span>'}</div>`
+        + createFormHtml('ik', o, { type: 'Return', fixedType: true, draft_id: b.draft_id, reason: b.reason_code, note: `Tiếp nhận từ bản nháp ${b.draft_id}; khách liên hệ ${b.stated_contact}` });
+      scheduleCheck('ik');
+    } catch (e) { box.innerHTML = note(esc(e.message), 'rose'); }
+  },
+  'csv-template': () => exportCsv('mau_nhap_don.csv',
+    ['source', 'order_id', 'line_id', 'customer_id', 'product_id', 'variant', 'quantity', 'line_price', 'order_date', 'source_status', 'historical_returned_qty', 'product_name', 'category'],
+    [['DMC', 'a2001', '1', 'C2001', 'P01', 'M', '2', '700000', todayVN(), '', '0', 'Áo sơ mi linen trắng', 'Áo'],
+     ['DMC', 'a2001', '2', 'C2001', 'P03', '30', '1', '290000', todayVN(), '', '0', 'Quần short kaki', 'Quần'],
+     ['DataCo', '78001', '1', 'C2002', 'P05', 'S', '1', '420000', todayVN(), 'PENDING', '0', 'Chân váy xếp ly', 'Váy']]),
+  'import-csv': async el => {
+    const f = $('csv-file').files[0]; if (!f) { toast('Hãy chọn file CSV.', 'err'); return; }
+    const rows = parseCsv(await f.text());
+    if (rows.length < 2) { toast('File không có dòng dữ liệu.', 'err'); return; }
+    const head = rows[0].map(h => h.trim().toLowerCase());
+    const need = ['source', 'order_id', 'line_id', 'customer_id', 'product_id', 'quantity', 'line_price', 'order_date'];
+    const miss = need.filter(h => !head.includes(h));
+    if (miss.length) { $('csv-result').innerHTML = note('Thiếu cột: ' + esc(miss.join(', ')), 'rose'); return; }
+    const objs = rows.slice(1).map(r => Object.fromEntries(head.map((h, i) => [h, (r[i] || '').trim()])));
+    const groups = new Map(); objs.forEach(o => { if (!groups.has(o.order_id)) groups.set(o.order_id, []); groups.get(o.order_id).push(o); });
+    const batches = []; let cur = [];
+    for (const g of groups.values()) { if (cur.length + g.length > 3000 && cur.length) { batches.push(cur); cur = []; } cur.push(...g); }
+    if (cur.length) batches.push(cur);
+    const tot = { don_moi: 0, dong_moi: 0, don_bo_qua: 0 };
+    await busy(el, async () => {
+      for (const [i, b] of batches.entries()) {
+        const res = await rpc('cskh_nhap_csv', { p_rows: b });
+        if (!res.ok) { $('csv-result').innerHTML = note(`<b>File có lỗi, lô ${i + 1}/${batches.length} chưa được nhập</b>${i ? ' (các lô trước đã nhập)' : ''}:<ul class="list-disc pl-5 mt-1">${res.loi.map(x => `<li>${esc(x)}</li>`).join('')}</ul>`, 'rose'); return; }
+        tot.don_moi += res.don_moi; tot.dong_moi += res.dong_moi; tot.don_bo_qua += res.don_bo_qua;
+      }
+      $('csv-result').innerHTML = note(`Đã nhập <b>${tot.don_moi}</b> đơn, <b>${tot.dong_moi}</b> dòng hàng từ ${objs.length} dòng trong file; bỏ qua ${tot.don_bo_qua} đơn đã có.`, 'emerald');
+    });
+  },
+
+  // DANH SÁCH / BÁO CÁO / LỊCH SỬ
+  'req-filter': async () => { Object.assign(reqF, { loai: $('f-loai').value, tt: $('f-tt').value, tu: $('f-tu').value, den: $('f-den').value, tim: $('f-tim').value.trim() }); await loadRequests(); },
+  'req-export': async () => {
+    await ACT['req-filter']();
+    exportCsv(`yeu_cau_rma_${todayVN()}.csv`, ['Mã yêu cầu', 'Loại', 'Mã đơn', 'Mã khách', 'Lý do', 'Trạng thái', 'Tổng SL trả', 'Kiểm định', 'Phiếu hoàn', 'Số tiền hoàn', 'Ngày tạo', 'Người tạo', 'Bản nháp'],
+      reqRows.map(r => [r.request_id, vn('type', r.request_type), r.order_id, r.customer_id, vn('reason', r.reason_code), vn('status', r.status), r.tong_sl, r.kiem_dinh || '',
+        r.phieu_hoan ? vn('status', r.phieu_hoan) : '', r.so_tien_hoan ?? '', fmt(r.created_at), r.created_by_name, r.draft_id || '']));
+  },
+  'rep-apply': async () => { Object.assign(repF, { tu: $('r-tu').value, den: $('r-den').value }); await loadReports(); },
+  'rep-export': async () => {
+    await ACT['rep-apply']();
+    const s = repData, rows = [];
+    rows.push(['Tổng yêu cầu', s.tong_yeu_cau], ['Giá trị đã hoàn (đ)', s.gia_tri_da_hoan], ['Đơn có yêu cầu trả', `${s.don_co_tra}/${s.tong_don}`], ['Đơn đã hủy', s.don_da_huy], [], ['Loại', 'Trạng thái', 'Số yêu cầu']);
+    s.ma_tran.forEach(x => rows.push([vn('type', x.loai), vn('status', x.trang_thai), x.so]));
+    rows.push([], ['Lý do', 'Số yêu cầu']); s.ly_do.forEach(x => rows.push([vn('reason', x.ly_do), x.so]));
+    rows.push([], ['Sản phẩm', 'Mã', 'Đã bán', 'Yêu cầu trả', 'Trả lịch sử', 'Tỷ lệ trả (%)']); s.theo_san_pham.forEach(x => rows.push([x.product_name, x.product_id, x.da_ban, x.yeu_cau_tra, x.tra_lich_su, x.ty_le]));
+    exportCsv(`bao_cao_rma_${todayVN()}.csv`, [`Báo cáo RMA ${repF.tu || 'đầu kỳ'} → ${repF.den || todayVN()}`, ''], rows);
+  },
+  'log-filter': async () => { Object.assign(logF, { tu: $('l-tu').value, den: $('l-den').value, tim: $('l-tim').value.trim() }); await loadLogs(); },
+
+  // QUẢN TRỊ IT · UC27
+  'staff-create': async el => {
+    const res = await busy(el, () => rpc('it_tao_nhan_vien', { p_email: $('n-email').value, p_ho_ten: $('n-name').value, p_vai_tro: $('n-role').value, p_mat_khau: $('n-pass').value }));
+    if (res.co_dang_nhap) toast('Đã tạo tài khoản và đăng nhập'); else toast('Đã tạo nhân viên nhưng chưa tạo được đăng nhập tự động: hãy tạo user cùng email trong Supabase › Authentication.', 'err');
+    viewStaff();
+  },
+  'staff-save': async el => {
+    const id = Number(el.dataset.id);
+    await busy(el, () => rpc('it_cap_nhat_nhan_vien', { p_staff_id: id, p_vai_tro: $(`s-role-${id}`).value, p_kich_hoat: $(`s-act-${id}`).checked }));
+    toast('Đã cập nhật'); viewStaff();
+  },
+  'staff-pass': async el => {
+    const pw = prompt('Mật khẩu mới (≥ 8 ký tự):'); if (!pw) return;
+    await busy(el, () => rpc('it_dat_mat_khau', { p_staff_id: Number(el.dataset.id), p_mat_khau: pw }));
+    toast('Đã đặt lại mật khẩu'); viewStaff();
+  },
+  'policy-create': async el => {
+    const n = id => Number($(id).value);
+    if (!confirm('Áp dụng phiên bản chính sách mới cho các yêu cầu tạo từ bây giờ?')) return;
+    await busy(el, () => rpc('it_tao_chinh_sach', { p_han_tra: n('pol-r'), p_cua_so_rui_ro: n('pol-w'), p_high_lan: n('pol-hl'), p_high_ly_do: n('pol-hr'), p_medium_lan: n('pol-ml') }));
+    toast('Đã áp dụng chính sách mới'); viewPolicy();
+  }
+};
+document.addEventListener('click', async e => {
+  const el = e.target.closest('[data-act]');
+  if (!el || el.disabled) return;
+  if (el.tagName === 'A' && el.getAttribute('href')) return;
+  e.preventDefault();
+  const fn = ACT[el.dataset.act];
+  if (!fn) return;
+  try { await fn(el, e); } catch (err) { toast(err.message || String(err), 'err'); }
+});
+
+boot();
+</script>
+</body>
+</html>

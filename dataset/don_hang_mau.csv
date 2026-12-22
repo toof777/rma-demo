@@ -1,0 +1,17 @@
+source,order_id,line_id,customer_id,product_id,product_name,category,variant,quantity,line_price,order_date,source_status,historical_returned_qty
+DataCo,77201,1,C1006,P05,Chân váy xếp ly,Váy,S,1,420000,2026-12-21,PENDING,0
+DataCo,77201,2,C1006,P06,Nón cói đi biển,Phụ kiện,,1,150000,2026-12-21,PENDING,0
+DataCo,77202,1,C1002,P07,Túi tote canvas,Phụ kiện,,2,500000,2026-12-21,PROCESSING,0
+DataCo,77203,1,C1003,P01,Áo sơ mi linen trắng,Áo,S,1,350000,2026-12-19,ON_HOLD,0
+DMC,a1001,1,C1001,P01,Áo sơ mi linen trắng,Áo,M,2,700000,2026-12-16,,0
+DMC,a1001,2,C1001,P03,Quần short kaki,Quần,30,1,290000,2026-12-16,,0
+DMC,a1002,1,C1002,P02,Đầm maxi hoa nhí,Đầm,S,1,590000,2026-12-14,,0
+DMC,a1002,2,C1002,P06,Nón cói đi biển,Phụ kiện,,1,150000,2026-12-14,,0
+DMC,a1003,1,C1003,P04,Áo thun cotton basic,Áo,L,3,540000,2026-12-08,,0
+DMC,a1004,1,C1001,P05,Chân váy xếp ly,Váy,M,1,420000,2026-12-13,,0
+DMC,a1004,2,C1001,P07,Túi tote canvas,Phụ kiện,,1,250000,2026-12-13,,0
+DMC,a1005,1,C1004,P01,Áo sơ mi linen trắng,Áo,L,1,350000,2026-12-14,,0
+DMC,a1005,2,C1004,P04,Áo thun cotton basic,Áo,M,2,360000,2026-12-14,,0
+DMC,a1006,1,C1005,P02,Đầm maxi hoa nhí,Đầm,M,1,590000,2026-12-15,,0
+DMC,a1007,1,C1001,P04,Áo thun cotton basic,Áo,S,1,180000,2026-12-16,,0
+DMC,a1008,1,C1006,P03,Quần short kaki,Quần,32,2,580000,2026-12-20,,1

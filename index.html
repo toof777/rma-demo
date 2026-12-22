@@ -1,0 +1,550 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trả hàng & hoàn tiền — Cổng Khách hàng RMA</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="config.js"></script>
+<style type="text/tailwindcss">
+  @theme { --font-sans: "Be Vietnam Pro", ui-sans-serif, system-ui, sans-serif; }
+</style>
+<style>
+  body { -webkit-font-smoothing: antialiased; }
+  .bubble-in { animation: bubbleIn .25s ease-out both; }
+  @keyframes bubbleIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+  .dot { width: 6px; height: 6px; border-radius: 9999px; background: #94a3b8; display: inline-block; animation: blink 1s infinite; }
+  .dot:nth-child(2) { animation-delay: .15s } .dot:nth-child(3) { animation-delay: .3s }
+  @keyframes blink { 0%, 80%, 100% { opacity: .25 } 40% { opacity: 1 } }
+  .flash { animation: flash 1.2s ease-out; }
+  @keyframes flash { 0% { box-shadow: 0 0 0 0 rgba(37,99,235,.55) } 100% { box-shadow: 0 0 0 14px rgba(37,99,235,0) } }
+</style>
+</head>
+<body class="min-h-screen bg-slate-100 text-slate-800 font-sans">
+
+<header class="bg-white/90 backdrop-blur border-b border-slate-200 sticky top-0 z-30">
+  <div class="max-w-3xl mx-auto px-4">
+    <div class="h-16 flex items-center justify-between gap-3">
+      <div class="flex items-center gap-3 min-w-0">
+        <div class="size-10 shrink-0 rounded-xl bg-blue-700 bg-linear-to-br from-blue-700 to-slate-900 text-white grid place-items-center font-bold text-lg">↺</div>
+        <div class="min-w-0">
+          <div id="shopName" class="font-semibold leading-tight truncate">Cửa hàng</div>
+          <div class="text-xs text-slate-500">Trung tâm trả hàng & hoàn tiền</div>
+        </div>
+      </div>
+      <a id="hotline" class="hidden sm:flex items-center gap-2 text-sm text-slate-600 hover:text-blue-700" href="#">
+        <svg class="size-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M2.25 6.75c0 8.284 6.716 15 15 15h2.25a2.25 2.25 0 0 0 2.25-2.25v-1.372c0-.516-.351-.966-.852-1.091l-4.423-1.106c-.44-.11-.902.055-1.173.417l-.97 1.293c-.282.376-.769.542-1.21.38a12.035 12.035 0 0 1-7.143-7.143c-.162-.441.004-.928.38-1.21l1.293-.97c.363-.271.527-.734.417-1.173L6.963 3.102a1.125 1.125 0 0 0-1.091-.852H4.5A2.25 2.25 0 0 0 2.25 4.5v2.25Z"/></svg>
+        <span id="hotlineText"></span>
+      </a>
+    </div>
+    <nav class="flex gap-1 -mb-px" id="tabs">
+      <button data-tab="chat"   class="tab px-3 sm:px-4 py-2.5 text-sm font-medium border-b-2">Trợ lý trả hàng</button>
+      <button data-tab="track"  class="tab px-3 sm:px-4 py-2.5 text-sm font-medium border-b-2">Tra cứu tiến độ</button>
+      <button data-tab="policy" class="tab px-3 sm:px-4 py-2.5 text-sm font-medium border-b-2">Chính sách</button>
+    </nav>
+  </div>
+</header>
+
+<main class="max-w-3xl mx-auto px-4 py-6">
+  <div id="setupBox" class="hidden"></div>
+
+  <!-- TAB 1 · Chatbot hướng dẫn (P8 · FR-42) -->
+  <section id="tab-chat" class="hidden">
+    <div class="bg-white rounded-2xl shadow-sm ring-1 ring-slate-200 overflow-hidden">
+      <div class="px-5 py-3 border-b border-slate-100 flex items-center gap-3 bg-slate-50">
+        <div class="relative">
+          <div class="size-9 rounded-full bg-blue-600 text-white grid place-items-center text-sm font-semibold">AI</div>
+          <span class="absolute -bottom-0.5 -right-0.5 size-3 rounded-full bg-emerald-500 ring-2 ring-white"></span>
+        </div>
+        <div class="text-sm">
+          <div class="font-semibold">Trợ lý trả hàng</div>
+          <div class="text-slate-500 text-xs">Chỉ hướng dẫn và lưu bản nháp · không duyệt, không hứa hoàn tiền</div>
+        </div>
+        <button id="restartBtn" class="ml-auto whitespace-nowrap text-xs text-slate-500 hover:text-blue-700 px-2 py-1 rounded-lg hover:bg-white">Bắt đầu lại</button>
+      </div>
+      <div id="chatLog" class="px-4 sm:px-5 py-5 space-y-3 min-h-[320px] max-h-[62vh] overflow-y-auto bg-[radial-gradient(circle_at_1px_1px,#e2e8f0_1px,transparent_0)] [background-size:22px_22px]"></div>
+      <div id="chatInput" class="border-t border-slate-100 bg-white px-4 sm:px-5 py-4"></div>
+    </div>
+  </section>
+
+  <!-- TAB 2 · Tra cứu tiến độ (luồng 12: RMA → KH) -->
+  <section id="tab-track" class="hidden space-y-4">
+    <form id="trackForm" class="bg-white rounded-2xl shadow-sm ring-1 ring-slate-200 p-5 space-y-4">
+      <div>
+        <h2 class="font-semibold text-lg">Tra cứu tiến độ</h2>
+        <p class="text-sm text-slate-500">Nhập mã bản nháp (DR-xxxx) hoặc mã yêu cầu (RQ-xxxx) cùng số điện thoại/email đã khai. Với mã RQ, bạn cũng có thể nhập mã đơn hàng.</p>
+      </div>
+      <div class="grid sm:grid-cols-2 gap-3">
+        <label class="block"><span class="text-sm font-medium">Mã hồ sơ</span>
+          <input id="tCode" required placeholder="VD: DR-0001" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5 uppercase focus:outline-none focus:ring-2 focus:ring-blue-500"></label>
+        <label class="block"><span class="text-sm font-medium">SĐT / email đã khai (hoặc mã đơn)</span>
+          <input id="tVerify" required placeholder="VD: 0901 234 567" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5 focus:outline-none focus:ring-2 focus:ring-blue-500"></label>
+      </div>
+      <div class="flex items-center gap-3">
+        <button class="whitespace-nowrap rounded-xl bg-blue-700 hover:bg-blue-800 text-white font-medium px-5 py-2.5">Tra cứu</button>
+        <span id="tMsg" class="text-sm"></span>
+      </div>
+    </form>
+    <div id="trackResult"></div>
+  </section>
+
+  <!-- TAB 3 · Chính sách (8.3 checklist điều kiện lấy từ D7) -->
+  <section id="tab-policy" class="hidden">
+    <div class="bg-white rounded-2xl shadow-sm ring-1 ring-slate-200 p-6 space-y-6" id="policyBox"></div>
+  </section>
+</main>
+
+<footer class="max-w-3xl mx-auto px-4 pb-8 text-center text-xs text-slate-400">
+  Bản demo học phần Phân tích & Thiết kế HTTT · RMA System — Cancel & Return Management · <a href="admin.html" class="underline hover:text-slate-600">Cổng nội bộ</a>
+</footer>
+
+<script>
+'use strict';
+// ------------------------------------------------------------------ cấu hình & tiện ích
+const CFG = window.RMA_CONFIG || {};
+const BUCKET = 'rma-evidence';
+const MAX_BYTES = 5 * 1024 * 1024;
+const REASONS = {
+  'Damaged':          { vn: 'Hàng lỗi / hư hỏng', icon: '🧵', need: 2,
+    shots: ['Ảnh cận cảnh chỗ lỗi, đủ sáng, rõ nét', 'Ảnh toàn bộ sản phẩm kèm tem mác'],
+    extra: 'Nên có thêm ảnh bao bì / kiện hàng lúc nhận.' },
+  'Wrong item':       { vn: 'Giao sai hàng (mẫu, size, màu)', icon: '🔁', need: 2,
+    shots: ['Ảnh sản phẩm bạn nhận được', 'Ảnh tem/nhãn ghi mã, size, màu'],
+    extra: 'Nên có thêm ảnh phiếu giao hàng dán trên kiện.' },
+  'Not as described': { vn: 'Không đúng mô tả', icon: '📝', need: 1,
+    shots: ['Ảnh sản phẩm thực tế dưới ánh sáng tự nhiên'],
+    extra: 'Nên có thêm ảnh chụp màn hình trang mô tả sản phẩm để so sánh.' },
+  'Changed mind':     { vn: 'Đổi ý (không còn nhu cầu)', icon: '💭', need: 1,
+    shots: ['Ảnh sản phẩm còn nguyên tem mác, chưa qua sử dụng'],
+    extra: 'Sản phẩm cần còn nguyên tem mác và chưa qua sử dụng.' }
+};
+const STATUS = {
+  'Awaiting staff intake':   ['Chờ CSKH tiếp nhận', 'bg-amber-100 text-amber-800 ring-amber-200'],
+  'Accepted':                ['CSKH đã tiếp nhận', 'bg-blue-100 text-blue-800 ring-blue-200'],
+  'Pending review':          ['Chờ duyệt', 'bg-amber-100 text-amber-800 ring-amber-200'],
+  'Withdrawn':               ['Đã rút', 'bg-slate-200 text-slate-700 ring-slate-300'],
+  'Rejected':                ['Đã từ chối', 'bg-rose-100 text-rose-800 ring-rose-200'],
+  'Awaiting returned goods': ['Chờ nhận hàng hoàn', 'bg-sky-100 text-sky-800 ring-sky-200'],
+  'Awaiting verification':   ['Chờ xác minh', 'bg-orange-100 text-orange-800 ring-orange-200'],
+  'Awaiting refund':         ['Chờ hoàn tiền', 'bg-violet-100 text-violet-800 ring-violet-200'],
+  'Ready to close':          ['Sẵn sàng đóng', 'bg-teal-100 text-teal-800 ring-teal-200'],
+  'Refunded':                ['Đã hoàn tiền', 'bg-emerald-100 text-emerald-800 ring-emerald-200'],
+  'Completed':               ['Hoàn tất', 'bg-green-600 text-white ring-green-700']
+};
+const NEXT_STEP = {
+  'Awaiting staff intake':   'CSKH sẽ kiểm tra đơn hàng và liên hệ bạn để xác nhận. Bản nháp chưa phải yêu cầu đã được duyệt.',
+  'Pending review':          'CSKH đang xem xét điều kiện trả hàng (thời hạn, số lượng, bằng chứng).',
+  'Awaiting returned goods': 'Yêu cầu đã được duyệt. Hãy đóng gói sản phẩm kèm tem mác và gửi về kho theo hướng dẫn của CSKH.',
+  'Awaiting verification':   'Kho phát hiện điểm cần xác minh khi mở kiện. CSKH sẽ liên hệ bạn để làm rõ.',
+  'Awaiting refund':         'Hàng đã được kiểm định. Bộ phận Kế toán đang xử lý hoàn tiền.',
+  'Ready to close':          'Đơn đã hủy và không phát sinh khoản tiền cần hoàn.',
+  'Refunded':                'Shop đã hoàn tiền cho bạn.',
+  'Completed':               'Hồ sơ đã hoàn tất. Cảm ơn bạn!',
+  'Rejected':                'Yêu cầu không được chấp nhận.',
+  'Withdrawn':               'Yêu cầu đã được rút theo đề nghị của bạn.'
+};
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmtTime = d => d ? new Intl.DateTimeFormat('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(d)) : '';
+const money = n => (n == null ? '—' : new Intl.NumberFormat('vi-VN').format(Number(n)) + ' đ');
+const badge = s => { const [t, c] = STATUS[s] || [s, 'bg-slate-100 text-slate-700 ring-slate-200']; return `<span class="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ${c}">${esc(t)}</span>`; };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+function uuid() {
+  if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+  const b = crypto.getRandomValues(new Uint8Array(16)); b[6] = (b[6] & 15) | 64; b[8] = (b[8] & 63) | 128;
+  const h = [...b].map(x => x.toString(16).padStart(2, '0')).join('');
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
+const store = { get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } },
+                set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
+
+function friendly(err) {
+  const m = (err && (err.message || err.error_description || err.msg)) || String(err);
+  if (/Failed to fetch|NetworkError|Load failed/i.test(m)) return 'Không kết nối được máy chủ. Hãy kiểm tra mạng rồi thử lại.';
+  if (err && err.code === 'PGRST202' || /Could not find the function/i.test(m)) return 'Máy chủ chưa được cài đặt: hãy chạy file supabase_setup.sql trong Supabase (Bước 1).';
+  if (/Invalid API key|No API key/i.test(m)) return 'Mã kết nối Supabase trong config.js chưa đúng.';
+  if (/mime type|invalid_mime_type/i.test(m)) return 'Chỉ nhận ảnh JPG hoặc PNG.';
+  if (/maximum allowed size|Payload too large|entity too large/i.test(m)) return 'Ảnh vượt quá 5 MB.';
+  if (/row-level security|Unauthorized|permission denied/i.test(m)) return 'Máy chủ từ chối thao tác này (chưa chạy đủ file SQL?).';
+  return m;
+}
+
+let sb = null;
+async function rpc(fn, args) {
+  const { data, error } = await sb.rpc(fn, args || {});
+  if (error) throw new Error(friendly(error));
+  return data;
+}
+
+// ------------------------------------------------------------------ khởi động
+let policy = { return_window_days: 7 };
+function configOk() {
+  return typeof CFG.SUPABASE_URL === 'string' && /^https?:\/\//.test(CFG.SUPABASE_URL)
+      && typeof CFG.SUPABASE_KEY === 'string' && CFG.SUPABASE_KEY.length > 20 && !/DÁN/.test(CFG.SUPABASE_KEY);
+}
+function showSetup(msg) {
+  const box = $('#setupBox');
+  box.className = 'bg-amber-50 ring-1 ring-amber-200 text-amber-900 rounded-2xl p-5 text-sm space-y-2';
+  box.innerHTML = `<div class="font-semibold text-base">Chưa kết nối Supabase</div>
+    <p>${esc(msg || 'Hãy mở file config.js, dán Project URL và Publishable key của Supabase, lưu lại rồi tải lại trang này.')}</p>`;
+}
+function switchTab(name) {
+  document.querySelectorAll('section[id^="tab-"]').forEach(s => s.classList.toggle('hidden', s.id !== 'tab-' + name));
+  document.querySelectorAll('.tab').forEach(b => {
+    const on = b.dataset.tab === name;
+    b.className = 'tab px-3 sm:px-4 py-2.5 text-sm font-medium border-b-2 ' + (on ? 'border-blue-700 text-blue-700' : 'border-transparent text-slate-500 hover:text-slate-800');
+  });
+  if (name === 'track') startPolling(); else stopPolling();
+  if (location.hash.slice(1) !== name) history.replaceState(null, '', '#' + name);
+}
+
+async function boot() {
+  $('#shopName').textContent = CFG.SHOP_NAME || 'Cửa hàng';
+  $('#hotlineText').textContent = CFG.HOTLINE || '';
+  $('#hotline').href = 'tel:' + String(CFG.HOTLINE || '').replace(/\s/g, '');
+  document.querySelectorAll('.tab').forEach(b => b.addEventListener('click', () => switchTab(b.dataset.tab)));
+  switchTab(['chat', 'track', 'policy'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'chat');
+  if (!window.supabase) { showSetup('Không tải được thư viện Supabase. Hãy kiểm tra kết nối Internet.'); return; }
+  if (!configOk()) { showSetup(); }
+  else {
+    sb = window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
+    try { const p = await rpc('kh_chinh_sach'); if (p) policy = p; } catch (e) { showSetup(e.message); }
+  }
+  renderPolicy();
+  $('#restartBtn').addEventListener('click', startChat);
+  $('#trackForm').addEventListener('submit', e => { e.preventDefault(); doTrack(false); });
+  const last = store.get('rma_last_draft');
+  if (last) { $('#tCode').value = last.code; $('#tVerify').value = last.contact; }
+  startChat();
+}
+
+// ------------------------------------------------------------------ chatbot (P8: 8.1 → 8.4)
+const chat = {};
+function resetChat() { Object.assign(chat, { reason: null, photos: [], info: { order: '', product: '', qty: 1, contact: '', note: '' }, busy: false }); }
+
+function scrollChat() { const log = $('#chatLog'); log.scrollTop = log.scrollHeight; }
+async function bot(html, delay = 380) {
+  const log = $('#chatLog');
+  const t = document.createElement('div');
+  t.className = 'flex gap-2 bubble-in';
+  t.innerHTML = `<div class="size-7 shrink-0 rounded-full bg-blue-600 text-white grid place-items-center text-[11px] font-semibold">AI</div>
+    <div class="rounded-2xl rounded-tl-sm bg-white ring-1 ring-slate-200 px-4 py-3 shadow-sm"><span class="dot"></span> <span class="dot"></span> <span class="dot"></span></div>`;
+  log.appendChild(t); scrollChat();
+  await sleep(delay);
+  t.lastElementChild.innerHTML = html;
+  t.lastElementChild.className = 'rounded-2xl rounded-tl-sm bg-white ring-1 ring-slate-200 px-4 py-3 shadow-sm text-[15px] leading-relaxed max-w-[85%] space-y-2';
+  scrollChat();
+  return t;
+}
+function me(text) {
+  const d = document.createElement('div');
+  d.className = 'flex justify-end bubble-in';
+  d.innerHTML = `<div class="rounded-2xl rounded-tr-sm bg-blue-700 text-white px-4 py-2.5 text-[15px] max-w-[85%]">${esc(text)}</div>`;
+  $('#chatLog').appendChild(d); scrollChat();
+}
+function input(html) { $('#chatInput').innerHTML = html; }
+function chips(list) {
+  input(`<div class="flex flex-wrap gap-2">${list.map((c, i) =>
+    `<button data-i="${i}" class="chip rounded-full border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-800 px-4 py-2 text-sm font-medium">${esc(c.label)}</button>`).join('')}</div>`);
+  $('#chatInput').querySelectorAll('.chip').forEach(b => b.addEventListener('click', () => { const c = list[+b.dataset.i]; me(c.label); input(''); c.go(); }));
+}
+
+async function startChat() {
+  resetChat(); $('#chatLog').innerHTML = ''; input('');
+  await bot(`Xin chào! Mình là trợ lý trả hàng của <b>${esc(CFG.SHOP_NAME || 'cửa hàng')}</b>. Mình sẽ hướng dẫn bạn chuẩn bị thông tin và ảnh bằng chứng để nhân viên CSKH xử lý nhanh hơn.`, 250);
+  await bot(`<div class="text-sm text-slate-600 bg-slate-50 rounded-xl p-3 ring-1 ring-slate-200">Lưu ý: mình <b>chỉ hướng dẫn và lưu bản nháp</b>. Mình không kiểm tra đơn hàng, không duyệt yêu cầu và không hứa hoàn tiền — nhân viên CSKH sẽ xác minh và quyết định.</div>Bạn cần hỗ trợ gì?`, 300);
+  mainMenu();
+}
+function mainMenu() {
+  chips([
+    { label: 'Trả hàng / hoàn tiền', go: askReason },
+    { label: 'Tra cứu yêu cầu đã gửi', go: () => { switchTab('track'); bot('Mình đã mở trang Tra cứu tiến độ cho bạn.').then(mainMenu); } },
+    { label: 'Muốn hủy đơn chưa giao', go: cancelInfo },
+    { label: 'Xem chính sách', go: policyInfo }
+  ]);
+}
+async function cancelInfo() {
+  await bot(`Hủy đơn cần nhân viên CSKH <b>xác nhận với kho rằng đơn chưa bàn giao cho đơn vị vận chuyển</b>, nên mình không tạo được yêu cầu hủy.<br>Bạn vui lòng gọi hoặc nhắn CSKH qua hotline <b>${esc(CFG.HOTLINE || '')}</b> kèm mã đơn hàng. CSKH sẽ tạo yêu cầu hủy và báo kết quả cho bạn.`);
+  chips([{ label: 'Quay lại', go: mainMenu }]);
+}
+async function policyInfo() {
+  await bot(`Tóm tắt chính sách hiện hành:<ul class="list-disc pl-5 text-sm space-y-1">
+    <li>Trả hàng trong <b>${policy.return_window_days} ngày</b> kể từ ngày bạn nhận hàng.</li>
+    <li>Có thể trả một phần đơn (từng sản phẩm, từng số lượng).</li>
+    <li>Tiền hoàn tính theo giá trị sản phẩm được kho chấp nhận; không hoàn phí vận chuyển.</li></ul>`);
+  chips([{ label: 'Trả hàng / hoàn tiền', go: askReason }, { label: 'Quay lại', go: mainMenu }]);
+}
+
+async function askReason() {
+  await bot('Bạn muốn trả hàng vì lý do nào?');
+  chips(Object.entries(REASONS).map(([k, r]) => ({ label: `${r.icon} ${r.vn}`, go: () => { chat.reason = k; askPhotos(); } })));
+}
+
+async function askPhotos() {
+  const r = REASONS[chat.reason];
+  await bot(`Để CSKH xác minh nhanh, bạn hãy chụp <b>ít nhất ${r.need} ảnh</b>:
+    <ol class="list-decimal pl-5 text-sm space-y-1">${r.shots.map(s => `<li>${esc(s)}</li>`).join('')}</ol>
+    <div class="text-sm text-slate-500">${esc(r.extra)} Ảnh JPG/PNG, tối đa 6 ảnh, mỗi ảnh ≤ 5 MB (ảnh lớn hơn sẽ được tự thu nhỏ).</div>`);
+  renderUploader();
+}
+function renderUploader() {
+  const r = REASONS[chat.reason];
+  const okCount = chat.photos.filter(p => p.status === 'ok').length;
+  const busy = chat.photos.some(p => p.status === 'up');
+  input(`<div class="space-y-3">
+    <div class="grid grid-cols-3 sm:grid-cols-6 gap-2">
+      ${chat.photos.map((p, i) => `<div class="relative aspect-square rounded-xl overflow-hidden ring-1 ${p.status === 'err' ? 'ring-rose-400' : 'ring-slate-200'} bg-slate-100">
+          <img src="${p.preview}" class="size-full object-cover ${p.status === 'up' ? 'opacity-40' : ''}" alt="Ảnh ${i + 1}">
+          ${p.status === 'up' ? '<div class="absolute inset-0 grid place-items-center text-xs font-medium text-slate-700">Đang tải…</div>' : ''}
+          ${p.status === 'err' ? `<div class="absolute inset-x-0 bottom-0 bg-rose-600/90 text-white text-[10px] leading-tight p-1">${esc(p.error)}</div>` : ''}
+          ${p.status !== 'up' ? `<button data-rm="${i}" class="absolute top-1 right-1 size-6 rounded-full bg-black/60 text-white text-xs" title="Bỏ ảnh">✕</button>` : ''}
+        </div>`).join('')}
+      ${chat.photos.length < 6 ? `<label class="aspect-square rounded-xl border-2 border-dashed border-blue-300 hover:border-blue-500 hover:bg-blue-50 grid place-items-center cursor-pointer text-blue-700 text-center text-xs font-medium p-2">
+          <span><span class="text-2xl leading-none block">＋</span>Thêm ảnh</span>
+          <input id="photoInput" type="file" accept="image/jpeg,image/png" multiple class="hidden"></label>` : ''}
+    </div>
+    <div class="flex flex-wrap items-center gap-3 justify-between">
+      <div class="text-sm ${okCount >= r.need ? 'text-emerald-700' : 'text-amber-700'}">${okCount >= r.need ? '✓' : '•'} Đã có ${okCount}/${r.need} ảnh theo hướng dẫn</div>
+      <div class="flex gap-2">
+        <button id="photoBack" class="rounded-xl px-4 py-2 text-sm text-slate-600 hover:bg-slate-100">Đổi lý do</button>
+        <button id="photoNext" ${busy ? 'disabled' : ''} class="rounded-xl bg-blue-700 hover:bg-blue-800 disabled:opacity-50 text-white font-medium px-5 py-2 text-sm">Tiếp tục</button>
+      </div>
+    </div></div>`);
+  const fi = $('#photoInput'); if (fi) fi.addEventListener('change', e => addPhotos([...e.target.files]));
+  $('#chatInput').querySelectorAll('[data-rm]').forEach(b => b.addEventListener('click', () => { chat.photos.splice(+b.dataset.rm, 1); renderUploader(); }));
+  $('#photoBack').addEventListener('click', () => { me('Đổi lý do'); askReason(); });
+  $('#photoNext').addEventListener('click', async () => {
+    const ok = chat.photos.filter(p => p.status === 'ok').length;
+    me(ok ? `Đã gửi ${ok} ảnh` : 'Tiếp tục, chưa có ảnh');
+    if (ok < r.need) await bot(`Bạn mới có ${ok}/${r.need} ảnh. Bạn vẫn gửi được bản nháp, nhưng CSKH có thể sẽ cần bạn bổ sung ảnh.`, 250);
+    askInfo();
+  });
+}
+
+// NFR-06: kiểm nội dung file (magic bytes), chỉ JPG/PNG, ≤ 5 MB; ảnh quá lớn được thu nhỏ
+async function prepareImage(file) {
+  const h = new Uint8Array(await file.slice(0, 8).arrayBuffer());
+  const jpg = h[0] === 0xFF && h[1] === 0xD8 && h[2] === 0xFF;
+  const png = h[0] === 0x89 && h[1] === 0x50 && h[2] === 0x4E && h[3] === 0x47;
+  if (!jpg && !png) throw new Error('Không phải ảnh JPG/PNG');
+  if (file.size <= MAX_BYTES) return { blob: file, ext: jpg ? 'jpg' : 'png', mime: jpg ? 'image/jpeg' : 'image/png' };
+  const bmp = await createImageBitmap(file);
+  const scale = Math.min(1, 2000 / Math.max(bmp.width, bmp.height));
+  const c = document.createElement('canvas'); c.width = Math.round(bmp.width * scale); c.height = Math.round(bmp.height * scale);
+  c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+  const blob = await new Promise(res => c.toBlob(res, 'image/jpeg', 0.85));
+  if (!blob || blob.size > MAX_BYTES) throw new Error('Ảnh quá lớn (> 5 MB)');
+  return { blob, ext: 'jpg', mime: 'image/jpeg' };
+}
+async function addPhotos(files) {
+  for (const f of files.slice(0, 6 - chat.photos.length)) {
+    const p = { preview: URL.createObjectURL(f), status: 'up' };
+    chat.photos.push(p);
+    renderUploader();
+    try {
+      if (!sb) throw new Error('Chưa kết nối máy chủ');
+      const img = await prepareImage(f);
+      const path = `drafts/${uuid()}.${img.ext}`;
+      const { error } = await sb.storage.from(BUCKET).upload(path, img.blob, { contentType: img.mime, upsert: false, cacheControl: '3600' });
+      if (error) throw error;
+      Object.assign(p, { status: 'ok', path });
+    } catch (e) { Object.assign(p, { status: 'err', error: friendly(e) }); }
+    renderUploader();
+  }
+}
+
+async function askInfo() {
+  await bot('Bạn cho mình xin vài thông tin. Mình chỉ ghi lại đúng như bạn khai, CSKH sẽ đối chiếu với đơn thật.');
+  const i = chat.info;
+  input(`<form id="infoForm" class="grid sm:grid-cols-2 gap-3 text-sm">
+    <label class="block"><span class="font-medium">Mã đơn hàng *</span>
+      <input name="order" value="${esc(i.order)}" required maxlength="30" placeholder="VD: a1001" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"></label>
+    <label class="block"><span class="font-medium">Số điện thoại hoặc email *</span>
+      <input name="contact" value="${esc(i.contact)}" required maxlength="80" placeholder="Để CSKH liên hệ lại" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"></label>
+    <label class="block"><span class="font-medium">Sản phẩm muốn trả *</span>
+      <input name="product" value="${esc(i.product)}" required maxlength="200" placeholder="Tên, màu, size" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"></label>
+    <label class="block"><span class="font-medium">Số lượng muốn trả *</span>
+      <input name="qty" type="number" min="1" max="99" step="1" value="${esc(i.qty)}" required class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"></label>
+    <label class="block sm:col-span-2"><span class="font-medium">Mô tả thêm</span>
+      <textarea name="note" rows="2" maxlength="1000" placeholder="Bạn phát hiện vấn đề khi nào, như thế nào…" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500">${esc(i.note)}</textarea></label>
+    <div class="sm:col-span-2 flex justify-end"><button class="rounded-xl bg-blue-700 hover:bg-blue-800 text-white font-medium px-5 py-2">Xem lại</button></div>
+  </form>`);
+  $('#infoForm').addEventListener('submit', e => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    const qty = Number(f.get('qty'));
+    if (!Number.isInteger(qty) || qty < 1 || qty > 99) { alert('Số lượng phải là số nguyên từ 1 đến 99.'); return; }
+    Object.assign(chat.info, { order: f.get('order').trim(), contact: f.get('contact').trim(), product: f.get('product').trim(), qty, note: f.get('note').trim() });
+    me(`Đơn ${chat.info.order} · ${chat.info.product} × ${qty}`);
+    confirmDraft();
+  });
+}
+
+async function confirmDraft() {
+  const r = REASONS[chat.reason], i = chat.info, ok = chat.photos.filter(p => p.status === 'ok').length;
+  await bot(`Bạn kiểm tra lại giúp mình nhé:
+    <div class="rounded-xl ring-1 ring-slate-200 divide-y divide-slate-100 text-sm">
+      ${[['Lý do', r.vn], ['Mã đơn', i.order], ['Sản phẩm', `${i.product} × ${i.qty}`], ['Liên hệ', i.contact], ['Ảnh', `${ok}/${r.need} ảnh theo hướng dẫn`], ['Mô tả', i.note || '—']]
+        .map(([k, v]) => `<div class="flex gap-3 px-3 py-2"><span class="w-24 shrink-0 text-slate-500">${k}</span><span class="font-medium break-words min-w-0">${esc(v)}</span></div>`).join('')}
+    </div>
+    <div class="text-sm text-slate-600"><b>Tự kiểm tra trước khi gửi</b> (CSKH sẽ xác minh lại):
+      <ul class="list-disc pl-5"><li>Bạn nhận hàng chưa quá ${policy.return_window_days} ngày</li><li>Số lượng trả không vượt số đã mua</li>${chat.reason === 'Changed mind' ? '<li>Sản phẩm còn nguyên tem mác, chưa sử dụng</li>' : ''}</ul></div>`);
+  input(`<div class="flex flex-wrap gap-2 justify-end">
+    <button id="cEdit" class="rounded-xl px-4 py-2 text-sm text-slate-600 hover:bg-slate-100">Sửa thông tin</button>
+    <button id="cPhotos" class="rounded-xl px-4 py-2 text-sm text-slate-600 hover:bg-slate-100">Sửa ảnh</button>
+    <button id="cSend" class="rounded-xl bg-blue-700 hover:bg-blue-800 disabled:opacity-50 text-white font-medium px-5 py-2 text-sm">Gửi bản nháp cho CSKH</button></div>
+    <div id="cErr" class="text-sm text-rose-700 mt-2"></div>`);
+  $('#cEdit').addEventListener('click', () => { me('Sửa thông tin'); askInfo(); });
+  $('#cPhotos').addEventListener('click', () => { me('Sửa ảnh'); renderUploader(); });
+  $('#cSend').addEventListener('click', sendDraft);
+}
+
+async function sendDraft() {
+  const btn = $('#cSend'); btn.disabled = true; btn.textContent = 'Đang gửi…';
+  try {
+    if (!sb) throw new Error('Chưa kết nối máy chủ (config.js).');
+    const i = chat.info;
+    const res = await rpc('kh_tao_ban_nhap', {
+      p_ma_don: i.order, p_lien_he: i.contact, p_ly_do: chat.reason, p_san_pham: i.product,
+      p_so_luong: i.qty, p_mo_ta: i.note || null, p_anh: chat.photos.filter(p => p.status === 'ok').map(p => p.path)
+    });
+    me('Gửi bản nháp');
+    store.set('rma_last_draft', { code: res.draft_id, contact: i.contact });
+    $('#tCode').value = res.draft_id; $('#tVerify').value = i.contact;
+    await bot(`<div class="text-center space-y-2 py-1">
+        <div class="text-sm text-slate-500">Mã bản nháp của bạn</div>
+        <div class="text-3xl font-bold tracking-wider text-blue-700">${esc(res.draft_id)}</div>
+        ${badge(res.status)}
+      </div>
+      <p>Mình đã lưu bản nháp. <b>Đây chưa phải yêu cầu đã được duyệt.</b> Nhân viên CSKH sẽ đối chiếu đơn <b>${esc(i.order)}</b> và liên hệ bạn qua <b>${esc(i.contact)}</b>.</p>
+      ${res.checklist_complete ? '' : `<p class="text-sm text-amber-700">Bản nháp chưa đủ ${res.so_anh_can} ảnh theo hướng dẫn, CSKH có thể đề nghị bạn bổ sung.</p>`}
+      <p class="text-sm text-slate-500">Hãy lưu mã này để tra cứu tiến độ.</p>`);
+    chips([
+      { label: 'Sao chép mã', go: async () => { try { await navigator.clipboard.writeText(res.draft_id); await bot('Đã sao chép mã ' + esc(res.draft_id) + '.'); } catch { await bot('Mã của bạn: ' + esc(res.draft_id)); } mainMenu(); } },
+      { label: 'Theo dõi tiến độ', go: () => { switchTab('track'); doTrack(false); mainMenu(); } },
+      { label: 'Tạo bản nháp khác', go: () => { resetChat(); askReason(); } }
+    ]);
+  } catch (e) {
+    btn.disabled = false; btn.textContent = 'Gửi bản nháp cho CSKH';
+    $('#cErr').textContent = e.message;
+  }
+}
+
+// ------------------------------------------------------------------ tra cứu tiến độ (tự cập nhật 5 giây)
+let pollTimer = null, lastSig = null;
+function startPolling() { stopPolling(); pollTimer = setInterval(() => { if (!document.hidden && $('#trackResult').dataset.active) doTrack(true); }, 5000); }
+function stopPolling() { if (pollTimer) clearInterval(pollTimer); pollTimer = null; }
+document.addEventListener('visibilitychange', () => { if (!document.hidden && pollTimer && $('#trackResult').dataset.active) doTrack(true); });
+
+const FLOW_RETURN = ['Pending review', 'Awaiting returned goods', 'Awaiting refund', 'Refunded', 'Completed'];
+const FLOW_CANCEL = ['Pending review', 'Awaiting refund', 'Refunded', 'Completed'];
+
+async function doTrack(silent) {
+  const code = $('#tCode').value.trim().toUpperCase(), ver = $('#tVerify').value.trim();
+  if (!code || !ver) return;
+  if (!sb) { $('#tMsg').innerHTML = '<span class="text-rose-700">Chưa kết nối máy chủ (config.js).</span>'; return; }
+  if (!silent) $('#tMsg').innerHTML = '<span class="text-slate-500">Đang tra cứu…</span>';
+  try {
+    const d = await rpc('kh_tra_cuu', { p_ma: code, p_xac_minh: ver });
+    const sig = JSON.stringify([d.ban_nhap && d.ban_nhap.status, d.yeu_cau && d.yeu_cau.status, d.yeu_cau && d.yeu_cau.hoan_tien, (d.dong_thoi_gian || []).length]);
+    const changed = silent && lastSig && sig !== lastSig;
+    lastSig = sig;
+    renderTrack(d, changed);
+    $('#trackResult').dataset.active = '1';
+    $('#tMsg').innerHTML = `<span class="text-slate-500">Tự cập nhật mỗi 5 giây · lần cuối ${new Date().toLocaleTimeString('vi-VN')}</span>`;
+  } catch (e) {
+    if (!silent) { $('#trackResult').innerHTML = ''; delete $('#trackResult').dataset.active; lastSig = null; }
+    $('#tMsg').innerHTML = `<span class="text-rose-700">${esc(e.message)}</span>`;
+  }
+}
+
+function stepper(flow, current) {
+  let idx = flow.indexOf(current);
+  if (current === 'Awaiting verification') idx = 1;
+  if (current === 'Ready to close') idx = 1;
+  return `<ol class="flex items-start gap-1 sm:gap-2 overflow-x-auto pb-1">${flow.map((s, i) => {
+    const done = idx > i || current === 'Completed', on = idx === i && current !== 'Completed';
+    let label = (STATUS[s] || [s])[0];
+    if (on && current === 'Awaiting verification') label = 'Chờ xác minh';
+    if (i === 1 && current === 'Ready to close') label = 'Sẵn sàng đóng';
+    return `<li class="flex-1 min-w-[56px] text-center">
+      <div class="mx-auto size-8 rounded-full grid place-items-center text-sm font-semibold ${done ? 'bg-emerald-600 text-white' : on ? (current === 'Awaiting verification' ? 'bg-orange-500 text-white' : 'bg-blue-700 text-white') : 'bg-slate-200 text-slate-500'}">${done ? '✓' : i + 1}</div>
+      <div class="mt-1 text-[10px] leading-tight sm:text-xs ${on ? 'font-semibold text-slate-900' : 'text-slate-500'}">${esc(label)}</div></li>`;
+  }).join('')}</ol>`;
+}
+
+function renderTrack(d, changed) {
+  const r = d.yeu_cau, dr = d.ban_nhap;
+  let html = '';
+  if (r) {
+    const flow = r.request_type === 'Cancellation' ? FLOW_CANCEL : FLOW_RETURN;
+    const ended = ['Rejected', 'Withdrawn'].includes(r.status);
+    html += `<div class="bg-white rounded-2xl shadow-sm ring-1 ring-slate-200 p-5 space-y-5 ${changed ? 'flash' : ''}">
+      <div class="flex flex-wrap items-start justify-between gap-3">
+        <div><div class="text-sm text-slate-500">${r.request_type === 'Return' ? 'Yêu cầu trả hàng' : 'Yêu cầu hủy đơn'} · đơn ${esc(r.order_id)}</div>
+          <div class="text-2xl font-bold tracking-wide">${esc(r.request_id)}</div></div>
+        ${badge(r.status)}
+      </div>
+      ${ended ? '' : stepper(flow, r.status)}
+      <div class="rounded-xl ${ended ? 'bg-rose-50 ring-rose-200 text-rose-900' : 'bg-blue-50 ring-blue-200 text-blue-900'} ring-1 p-4 text-sm">
+        <div class="font-semibold mb-1">Bước tiếp theo</div>${esc(NEXT_STEP[r.status] || '')}
+        ${r.ly_do_ket_thuc ? `<div class="mt-1">Lý do: ${esc(r.ly_do_ket_thuc)}</div>` : ''}
+        ${r.hoan_tien && r.hoan_tien.status === 'Confirmed' ? `<div class="mt-1 font-semibold">Số tiền đã hoàn: ${money(r.hoan_tien.so_tien)}</div>` : ''}
+        ${r.hoan_tien && r.hoan_tien.status !== 'Confirmed' ? '<div class="mt-1">Phiếu hoàn tiền đang chờ xác nhận.</div>' : ''}
+      </div>
+      ${(r.dong || []).length ? `<div><div class="text-sm font-semibold mb-2">Sản phẩm</div><div class="rounded-xl ring-1 ring-slate-200 divide-y divide-slate-100 text-sm">
+        ${r.dong.map(x => `<div class="flex justify-between gap-3 px-3 py-2"><span>${esc(x.san_pham)}${x.variant ? ` <span class="text-slate-400">(${esc(x.variant)})</span>` : ''}</span>
+          <span class="text-slate-600 whitespace-nowrap">trả ${x.so_luong}${x.chap_nhan != null ? ` · chấp nhận ${x.chap_nhan}` : ''}</span></div>`).join('')}</div></div>` : ''}
+      ${r.van_don ? `<div class="text-sm"><span class="text-slate-500">Vận đơn hoàn:</span> <b>${esc(r.van_don.hang)}</b> · ${esc(r.van_don.ma)}</div>` : ''}
+    </div>`;
+  }
+  if (dr) {
+    html += `<div class="bg-white rounded-2xl shadow-sm ring-1 ring-slate-200 p-5 space-y-3 ${changed && !r ? 'flash' : ''}">
+      <div class="flex flex-wrap items-start justify-between gap-3">
+        <div><div class="text-sm text-slate-500">Bản nháp gửi qua trợ lý · ${fmtTime(dr.created_at)}</div>
+          <div class="text-xl font-bold tracking-wide">${esc(dr.draft_id)}</div></div>${badge(dr.status)}</div>
+      <div class="text-sm text-slate-600">${esc(dr.stated_details || '')}</div>
+      <div class="text-sm text-slate-500">${esc(REASONS[dr.reason_code] ? REASONS[dr.reason_code].vn : dr.reason_code)} · đơn khai ${esc(dr.stated_order_code)} · ${dr.so_anh} ảnh</div>
+      ${!r ? `<div class="rounded-xl bg-amber-50 ring-1 ring-amber-200 text-amber-900 p-3 text-sm">${esc(NEXT_STEP['Awaiting staff intake'])}</div>` : `<div class="text-sm text-emerald-700">✓ CSKH đã tiếp nhận và tạo yêu cầu ${esc(r.request_id)}.</div>`}
+    </div>`;
+  }
+  const tl = d.dong_thoi_gian || [];
+  if (tl.length) html += `<div class="bg-white rounded-2xl shadow-sm ring-1 ring-slate-200 p-5">
+    <div class="font-semibold mb-3">Dòng thời gian</div>
+    <ol class="relative border-l-2 border-slate-200 ml-2 space-y-4">${tl.slice().reverse().map((t, i) => `<li class="ml-4">
+      <span class="absolute -left-[7px] mt-1.5 size-3 rounded-full ${i === 0 ? 'bg-blue-600' : 'bg-slate-300'}"></span>
+      <div class="text-sm font-medium">${esc((STATUS[t.trang_thai] || [t.trang_thai])[0])}</div>
+      <div class="text-xs text-slate-500">${fmtTime(t.thoi_diem)}</div></li>`).join('')}</ol>
+    <p class="mt-4 text-xs text-slate-400">Thông báo chính thức do CSKH gửi qua điện thoại/email.</p></div>`;
+  $('#trackResult').innerHTML = `<div class="space-y-4">${html}</div>`;
+}
+
+// ------------------------------------------------------------------ chính sách
+function renderPolicy() {
+  const R = policy.return_window_days;
+  $('#policyBox').innerHTML = `
+    <div><h2 class="font-semibold text-lg">Chính sách trả hàng & hoàn tiền</h2>
+      <p class="text-sm text-slate-500">Áp dụng theo chính sách phiên bản ${esc(policy.policy_version || 1)} của cửa hàng.</p></div>
+    <div class="grid sm:grid-cols-3 gap-3">
+      <div class="rounded-xl bg-blue-50 ring-1 ring-blue-200 p-4"><div class="text-3xl font-bold text-blue-800">${R} ngày</div><div class="text-sm text-blue-900">để yêu cầu trả, tính từ ngày nhận hàng</div></div>
+      <div class="rounded-xl bg-slate-50 ring-1 ring-slate-200 p-4"><div class="text-lg font-semibold">Trả một phần</div><div class="text-sm text-slate-600">Trả từng sản phẩm, đúng số lượng đã mua</div></div>
+      <div class="rounded-xl bg-slate-50 ring-1 ring-slate-200 p-4"><div class="text-lg font-semibold">Hoàn theo kiểm định</div><div class="text-sm text-slate-600">Không hoàn phí vận chuyển</div></div>
+    </div>
+    <div><h3 class="font-semibold mb-2">Quy trình</h3>
+      <ol class="grid sm:grid-cols-2 gap-2 text-sm">
+        ${['Bạn gửi lý do và ảnh qua Trợ lý → nhận mã bản nháp DR', 'CSKH đối chiếu đơn, tạo yêu cầu RQ và xét duyệt',
+           'Được duyệt: bạn gửi hàng về kho', 'Kho kiểm định từng sản phẩm', 'Kế toán hoàn tiền theo số lượng được chấp nhận', 'CSKH đóng hồ sơ']
+          .map((s, i) => `<li class="flex gap-3 rounded-xl ring-1 ring-slate-200 p-3"><span class="size-6 shrink-0 rounded-full bg-blue-700 text-white grid place-items-center text-xs font-semibold">${i + 1}</span>${esc(s)}</li>`).join('')}
+      </ol></div>
+    <div class="text-sm text-slate-600 space-y-1"><h3 class="font-semibold text-slate-800">Hủy đơn</h3>
+      <p>Đơn chỉ hủy được khi CSKH xác nhận với kho rằng đơn <b>chưa bàn giao cho đơn vị vận chuyển</b>. Vui lòng liên hệ hotline ${esc(CFG.HOTLINE || '')}.</p></div>`;
+}
+
+boot();
+</script>
+</body>
+</html>
