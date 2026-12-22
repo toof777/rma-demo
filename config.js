@@ -4,11 +4,11 @@
 // =====================================================================
 window.RMA_CONFIG = {
   // 1) Project URL, dạng: https://abcdxyz.supabase.co
-  SUPABASE_URL: "DÁN_PROJECT_URL_VÀO_ĐÂY",
+  SUPABASE_URL: "https://cdmuwpvkondajqaletzx.supabase.co",
 
   // 2) Publishable key (sb_publishable_...) hoặc anon public key (eyJ...)
   //    TUYỆT ĐỐI KHÔNG dán "secret key" / "service_role key" vào đây.
-  SUPABASE_KEY: "DÁN_PUBLISHABLE_KEY_VÀO_ĐÂY",
+  SUPABASE_KEY: "sb_publishable_9A7YGlreDmliefa_IahA6Q_DdiIqoN6",
 
   // Tùy chọn: tên cửa hàng và hotline hiển thị cho khách
   SHOP_NAME: "RMA Demo Shop",

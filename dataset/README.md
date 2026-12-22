@@ -12,4 +12,6 @@
 | Dataset | Nguồn |
 |---|---|
 | DataCo Smart Supply Chain | https://www.kaggle.com/shashwatwork/dataco-smart-supply-chain-for-big-data-analysis (DOI Mendeley: 10.17632/8gx2fvg2k6.5) |
-| DMC 2016 (Data Mining Cup) | 5.000 đơn đầu, 01–07/01/2014. File không kèm trong repo này. |
+| DMC 2016 (Data Mining Cup) | https://www.kaggle.com/datasets/oscarm524/predicting-returns-of-discounted-articles-sales |
+
+Phần DMC 2016 nhóm dùng là 5.000 đơn đầu tiên (01–07/01/2014): 14.983 dòng hàng, 15.034 sản phẩm, 8.270 sản phẩm bị trả (55,0%), 3.256 đơn có trả hàng (65,1%). Mã khách trong dataset là mã ẩn danh. Repo chỉ dẫn link, không chép lại file, vì nhóm chưa xác minh được giấy phép phân phối của nguồn.
